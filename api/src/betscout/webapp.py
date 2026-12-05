@@ -62,6 +62,11 @@ _PIPELINE_STATUS: dict[str, Any] = {
     "inplay_alert_items": {},
 }
 _SYNC_EXEC_LOCK = threading.Lock()
+# One poller iteration is exposed via POST /api/tick so Cloud Scheduler can drive it when Cloud Run
+# runs with request-based CPU billing (background threads are throttled between requests).
+_AUTO_POLL_TICK: list[Any] = [None]
+_AUTO_POLL_READY = threading.Event()
+_AUTO_POLL_LOCK = threading.Lock()
 
 
 _LAST_AUTO_INGEST_TS: list[float] = [0.0]
@@ -2706,10 +2711,11 @@ def _start_background_auto_poller(root_dir: Path, interval_sec: int = 90) -> thr
                     generate_dashboard_html(rec_path, db_path, dash_path, min_odds=1.10)
             except Exception:
                 pass
-        while True:
-            time.sleep(interval_sec)
+        def _tick() -> bool:
             if _PIPELINE_STATUS.get("running") or not db_path.exists():
-                continue
+                return False
+            if not _AUTO_POLL_LOCK.acquire(blocking=False):
+                return False
             try:
                 settled_n = settle_pending_paper_bets(db_path)
                 vetoes = refresh_t60_starting_xi_gates(db_path)
@@ -2794,6 +2800,15 @@ def _start_background_auto_poller(root_dir: Path, interval_sec: int = 90) -> thr
                         send_discord_message(msg_d)
             except Exception:
                 pass
+            finally:
+                _AUTO_POLL_LOCK.release()
+            return True
+
+        _AUTO_POLL_TICK[0] = _tick
+        _AUTO_POLL_READY.set()
+        while True:
+            time.sleep(interval_sec)
+            _tick()
 
     t = threading.Thread(target=_loop, name="vektorpulse-auto-poller", daemon=True)
     t.start()
@@ -3826,6 +3841,15 @@ self.addEventListener('fetch', (event) => {{
                 c_ins.close()
                 snap = _build_live_snapshot(rec_path, db_path, min_odds=1.10, sport="all", run_settle=False)
                 self._send_json({"ok": True, "tracked_event_id": ev_id, "analysis": res_a, **snap})
+                return
+
+            if parsed.path == "/api/tick":
+                # Wait for the poller's boot phase so CPU stays allocated while this request is open.
+                if not _AUTO_POLL_READY.wait(timeout=240):
+                    self._send_json({"ok": True, "ran": False, "reason": "poller_booting"})
+                    return
+                tick_fn = _AUTO_POLL_TICK[0]
+                self._send_json({"ok": True, "ran": bool(tick_fn and tick_fn())})
                 return
 
             if parsed.path in ("/api/settle", "/api/sync", "/api/pipeline"):
