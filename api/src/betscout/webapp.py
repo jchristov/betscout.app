@@ -72,6 +72,14 @@ _AUTO_POLL_LOCK = threading.Lock()
 _LAST_AUTO_INGEST_TS: list[float] = [0.0]
 
 
+def _atomic_write_json(path: Path, payload: Any) -> None:
+    """Atomically write JSON via a temp file + POSIX rename so concurrent readers never see truncated output."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
 def _atomic_flush_to_gcs(data_dir: Path, db_path: Path) -> None:
     """Take a consistent online SQLite backup (`Connection.backup()`) and atomically flush updated state files to `/mnt/gcs`."""
     import os
@@ -2695,7 +2703,7 @@ def _start_background_auto_poller(root_dir: Path, interval_sec: int = 90) -> thr
                                 now_boot_iso,
                             )
                         rec_boot["other_sport_picks_count"] = len(rec_boot.get("other_sport_picks") or [])
-                        rec_path.write_text(json.dumps(rec_boot, indent=2), encoding="utf-8")
+                        _atomic_write_json(rec_path, rec_boot)
                 settle_pending_paper_bets(db_path)
                 # If recommendations.json on boot is >= 4 hours old, immediately run a fresh multi-sport scan
                 gen_iso_boot = str(rec_boot.get("generated_at") or "").strip()
@@ -2744,7 +2752,7 @@ def _start_background_auto_poller(root_dir: Path, interval_sec: int = 90) -> thr
                         try:
                             rec_obj = json.loads(rec_path.read_text(encoding="utf-8"))
                             rec_obj["paper_ledger"] = get_paper_ledger_summary(db_path)
-                            rec_path.write_text(json.dumps(rec_obj, indent=2), encoding="utf-8")
+                            _atomic_write_json(rec_path, rec_obj)
                         except Exception:
                             pass
                     generate_dashboard_html(rec_path, db_path, dash_path, min_odds=1.10)
@@ -3895,7 +3903,7 @@ self.addEventListener('fetch', (event) => {{
                                     "eng.1", "esp.1", "ger.1", "ita.1", "fra.1",
                                     "ned.1", "por.1", "eng.2", "aut.1",
                                     "uefa.champions", "uefa.europa", "uefa.europa.conf", "uefa.nations",
-                                    "atp", "wta", "nba", "nhl", "nfl",
+                                    "atp", "wta", "nba", "nhl", "nfl", "ncaam", "ncaaw",
                                 }
                                 lg_objs_inc = [lg for lg in ALL_LEAGUES if lg.key in active_keys]
                                 ing_inc = ingest_universal(
@@ -4042,7 +4050,7 @@ self.addEventListener('fetch', (event) => {{
                             try:
                                 rec_obj = json.loads(rec_path.read_text(encoding="utf-8"))
                                 rec_obj["paper_ledger"] = get_paper_ledger_summary(db_path)
-                                rec_path.write_text(json.dumps(rec_obj, indent=2), encoding="utf-8")
+                                _atomic_write_json(rec_path, rec_obj)
                             except Exception:
                                 pass
 
@@ -4097,7 +4105,7 @@ self.addEventListener('fetch', (event) => {{
                         try:
                             rec_obj = json.loads(rec_path.read_text(encoding="utf-8"))
                             rec_obj["paper_ledger"] = get_paper_ledger_summary(db_path)
-                            rec_path.write_text(json.dumps(rec_obj, indent=2), encoding="utf-8")
+                            _atomic_write_json(rec_path, rec_obj)
                         except Exception:
                             pass
                     _PIPELINE_STATUS["step"] = "[2/4] Regenerating dashboard & flushing state to persistent storage..."

@@ -2504,7 +2504,12 @@ def build_recommended_2leg_doubles(
     plus_candidates: list[dict[str, Any]] = []
 
     for p in qualifying_picks:
-        if p.get("action") != "PAPER_BET" or p.get("is_live"):
+        if (
+            p.get("action") != "PAPER_BET"
+            or p.get("is_live")
+            or p.get("suppress_primary_ml")
+            or str(p.get("tier") or "").lower() == "fade_trap"
+        ):
             continue
         odds = float(p.get("best_odds") or 0.0)
         p_win = float(p.get("p_model") or p.get("p_mkt") or 0.0)
@@ -3655,7 +3660,9 @@ def scan_upcoming_and_log_paper_bets(
     }
     if export_json_path:
         export_json_path.parent.mkdir(parents=True, exist_ok=True)
-        export_json_path.write_text(json.dumps(report, indent=2))
+        _tmp_rec = export_json_path.with_suffix(".json.tmp")
+        _tmp_rec.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        _tmp_rec.replace(export_json_path)
     return report
 
 
@@ -4214,7 +4221,9 @@ def refresh_t60_starting_xi_gates(db_path: Path) -> list[dict[str, Any]]:
                     p["starting_xi_gate"] = confirmed_updates[pk]
                 elif pk in veto_keys:
                     p["action"] = "VETOED_BY_DEPLETED_XI"
-            rec_path.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+            _tmp_rec = rec_path.with_suffix(".json.tmp")
+            _tmp_rec.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+            _tmp_rec.replace(rec_path)
         except Exception:
             pass
     return vetoed_alerts

@@ -2418,6 +2418,115 @@ def test_moving_line_dedup_and_nov2026_gate_optimizations(tmp_path: Path) -> Non
     assert h_puck == 0
     assert h_spr == 1
 
+    # 14. build_recommended_2leg_doubles skips fade_trap / suppress_primary_ml soccer picks (never back trap favorite in combos)
+    from betscout.paper_bet import build_recommended_2leg_doubles
+
+    trap_soccer = {
+        "action": "PAPER_BET",
+        "league": "fra.1",
+        "event_id": "401876377",
+        "kickoff": "2026-12-06T14:00Z",
+        "home": "Troyes",
+        "away": "Lyon",
+        "side": "A",
+        "tier": "fade_trap",
+        "suppress_primary_ml": True,
+        "best_odds": 1.65,
+        "p_model": 0.62,
+        "p_mkt": 0.60,
+        "synthetic_dc_odds": 1.25,
+        "exact_score_prediction": {"lambda_home": 1.1, "mu_away": 1.8},
+    }
+    valid_soccer = {
+        "action": "PAPER_BET",
+        "league": "ger.1",
+        "event_id": "401884799",
+        "kickoff": "2026-12-06T16:30Z",
+        "home": "Bayern Munich",
+        "away": "Mainz",
+        "side": "H",
+        "tier": "top_8pct",
+        "best_odds": 1.35,
+        "p_model": 0.76,
+        "p_mkt": 0.72,
+        "synthetic_dc_odds": 1.18,
+    }
+    doubles_fade_check = build_recommended_2leg_doubles([trap_soccer, valid_soccer], [], [])
+    for dbl in doubles_fade_check:
+        assert dbl["leg1"]["event_id"] != "401876377" and dbl["leg2"]["event_id"] != "401876377"
+
+    # 15. Soccer BTTS_YES blocks heavy-favorite mismatches (p_mkt > 0.68, e.g. Bayern 1-0 Paderborn @ 1.20)
+    from betscout.sport_models import evaluate_soccer_secondary_markets
+
+    sec_heavy = evaluate_soccer_secondary_markets(
+        home="Bayern Munich",
+        away="SC Paderborn 07",
+        side="H",
+        score=0.45,
+        thresholds={"top_10pct": 0.32, "top_15pct": 0.25, "top_25pct": 0.15},
+        p_model=0.82,
+        p_mkt=0.80,
+        best_h=1.20,
+        best_d=8.00,
+        best_a=10.00,
+        factors_tanh_z={"sot_d": 0.80},
+        exact_score_pred={"lambda_home": 2.90, "mu_away": 1.05},
+        recent_draws_raw=0.05,
+        comb_sot_for_avg=11.0,
+    )
+    assert all(m["market_type"] != "BTTS_YES" for m in sec_heavy)
+    sec_comp = evaluate_soccer_secondary_markets(
+        home="RB Leipzig",
+        away="Eintracht Frankfurt",
+        side="H",
+        score=0.35,
+        thresholds={"top_10pct": 0.32, "top_15pct": 0.25, "top_25pct": 0.15},
+        p_model=0.64,
+        p_mkt=0.60,
+        best_h=1.62,
+        best_d=4.10,
+        best_a=4.80,
+        factors_tanh_z={"sot_d": 0.50},
+        exact_score_pred={"lambda_home": 1.85, "mu_away": 1.25},
+        recent_draws_raw=0.10,
+        comb_sot_for_avg=10.5,
+    )
+    assert any(m["market_type"] == "BTTS_YES" for m in sec_comp)
+
+    # 16. NFL fade_trap blocks hot-margin favorites (fav_goal_diff > 4.0, e.g. Bears 27-9 Jaguars @ +7.6)
+    assert (
+        evaluate_paper_tiger_fade(
+            "nfl",
+            "Chicago Bears",
+            "Jacksonville Jaguars",
+            "H",
+            1.56,
+            2.51,
+            eff_diff_fav=-0.40,
+            vol_diff_fav=-25.0,
+            fav_goal_diff=7.6,
+            dog_last_margin=3.0,
+            league="nfl",
+        )
+        is None
+    )
+    assert (
+        evaluate_paper_tiger_fade(
+            "nfl",
+            "Chicago Bears",
+            "Jacksonville Jaguars",
+            "H",
+            1.56,
+            2.51,
+            eff_diff_fav=-0.40,
+            vol_diff_fav=-25.0,
+            fav_goal_diff=2.0,
+            dog_last_margin=3.0,
+            league="nfl",
+        )
+        is not None
+    )
+
 
 
 

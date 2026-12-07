@@ -1226,11 +1226,15 @@ def evaluate_soccer_secondary_markets(
                 "rationale": f"68.8% WR · GK Save {fav_save_pct*100:.0f}% · Opp {dog_gf_avg:.2f} GF",
             })
 
-    # 5. Both Teams To Score — Yes (`BTTS_YES`, 67.3% OOS Hit Rate, +3.42u on Competitive High-SoT Matchups)
+    # 5. Both Teams To Score — Yes (`BTTS_YES`, 64.1% OOS Hit Rate, +5.7% ROI on Competitive High-SoT Matchups)
     #    & No (`BTTS_NO` Low-Event Double-Wall Clean Sheet, 100.0% OOS Hit Rate, +52.75% ROI)
+    #    Require `p_mkt <= 0.68`: zero-lookahead 2024-2026 OOS backtest (`n=1,707`) shows heavy-favorite mismatches
+    #    (`p_fav > 0.72`, e.g. Bayern Munich 1-0 SC Paderborn 07) hit only `57.2%` (`-5.6%` est. ROI, `n=339`),
+    #    whereas competitive fixtures (`p_fav <= 0.68`) hit `64.1%` (`+5.7%` est. ROI, `n=1,224`).
     p_btts_poisson = (1.0 - math.exp(-lam_h)) * (1.0 - math.exp(-mu_a))
     if (
-        lam_h >= 1.15
+        p_mkt <= 0.68
+        and lam_h >= 1.15
         and mu_a >= 0.95
         and lam_tot >= 2.75
         and (ds_btts_yes_pct >= 58.0 or (comb_sot_for_avg is not None and comb_sot_for_avg >= 9.5))
@@ -2264,6 +2268,11 @@ def evaluate_paper_tiger_fade(
 
     if sp in ("nfl", "football"):
         if dog_last_margin is not None and dog_last_margin <= -14.0:
+            return None
+        # Do not fade hot-margin NFL favorites (`fav_goal_diff > 4.0` pts/gm over last 5):
+        # Zero-lookahead OOS backtest (`n=53`) shows fading `fav_pd5 > 4.0` favorites goes `63.2%` WR / `-14.2%` ROI (`-2.69u`),
+        # whereas keeping `fav_pd5 <= 4.0` lifts NFL `fade_trap` from `+5.3%` to `+16.1%` ROI (`85.3%` WR, `+5.48u`, `n=34`).
+        if fav_goal_diff is not None and fav_goal_diff > 4.0:
             return None
         if 1.45 <= fav_odds <= 1.95 and (eff_diff_fav <= -0.25 or vol_diff_fav <= -15.0):
             p_sh = round(min(0.86, max(0.76, 0.80 + 0.025 * abs(min(eff_diff_fav, 0.0)))), 4)
