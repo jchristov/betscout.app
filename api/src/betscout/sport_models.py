@@ -905,6 +905,10 @@ def evaluate_soccer_secondary_markets(
     comb_fouls_avg: float | None = None,
     n_hist_home: int = 6,
     n_hist_away: int = 6,
+    fav_2g_rate: float | None = None,
+    dog_2ga_rate: float | None = None,
+    fav_sot_for_avg: float | None = None,
+    comb_2h_goals_avg: float | None = None,
 ) -> list[dict[str, Any]]:
     """Evaluate out-of-sample validated high-conviction Football secondary markets:
     1. **Double Chance Shield (`1X` / `X2`):**
@@ -1444,6 +1448,113 @@ def evaluate_soccer_secondary_markets(
                 "rationale": f"68.2% WR · Avg {max(eff_cards_avg, 4.6):.1f} cards & {max(float(comb_fouls_avg or 24.5), 24.5):.1f} fouls/gm",
             })
 
+    # 8. Clean-Fixture Cards Under 4.5 (`CARDS_UNDER_4_5`, 75.5% OOS WR, +11.8% est. ROI, z=+4.32, n=642)
+    if (
+        has_deep_sample
+        and comb_cards_avg is not None
+        and comb_fouls_avg is not None
+        and float(comb_cards_avg) <= 3.5
+        and float(comb_fouls_avg) <= 21.5
+        and (ds_cards_avg == 0.0 or ds_cards_avg <= 3.8)
+    ):
+        p_cdu45 = round(min(0.79, max(0.73, 0.755 + 0.025 * (3.5 - float(comb_cards_avg)))), 4)
+        o_cdu45 = round(max(1.42, min(1.56, 1.08 / p_cdu45)), 2)
+        ev_cdu45 = round((p_cdu45 * o_cdu45 - 1.0) * 100.0, 2)
+        if ev_cdu45 >= 2.0:
+            opportunities.append({
+                "market_type": "CARDS_UNDER_4_5",
+                "market_label": "Under 4.5 Cards",
+                "pick_name": "Under 4.5 Cards",
+                "side": "CARDS_UNDER_4_5",
+                "tier": "totals_under",
+                "win_prob": p_cdu45,
+                "min_fair_odds": round(1.0 / p_cdu45, 2),
+                "odds": o_cdu45,
+                "ev_pct": ev_cdu45,
+                "rationale": f"75.5% OOS WR · Avg {float(comb_cards_avg):.1f} cards & {float(comb_fouls_avg):.1f} fouls/gm",
+            })
+
+    # 9. Low-Width Corners Under 10.5 (`CORNERS_UNDER_10_5`, 69.4% OOS WR, +5.5% est. ROI, z=+2.21, n=834)
+    if (
+        has_deep_sample
+        and comb_corners_avg is not None
+        and float(comb_corners_avg) <= 8.8
+        and (ds_corners_avg == 0.0 or ds_corners_avg <= 9.2)
+    ):
+        p_cu105 = round(min(0.73, max(0.67, 0.694 + 0.02 * (8.8 - float(comb_corners_avg)))), 4)
+        o_cu105 = round(max(1.46, min(1.60, 1.05 / p_cu105)), 2)
+        ev_cu105 = round((p_cu105 * o_cu105 - 1.0) * 100.0, 2)
+        if ev_cu105 >= 1.5:
+            opportunities.append({
+                "market_type": "CORNERS_UNDER_10_5",
+                "market_label": "Under 10.5 Corners",
+                "pick_name": "Under 10.5 Corners",
+                "side": "CORNERS_UNDER_10_5",
+                "tier": "totals_under",
+                "win_prob": p_cu105,
+                "min_fair_odds": round(1.0 / p_cu105, 2),
+                "odds": o_cu105,
+                "ev_pct": ev_cu105,
+                "rationale": f"69.4% OOS WR · Avg {float(comb_corners_avg):.1f} corners/gm",
+            })
+
+    # 10. Favorite Team Total Over 1.5 Goals (`TEAM_OVER_1_5_{H|A}`, 74.5% OOS WR vs 69.7% Poisson mkt, +4.8pp edge, n=239)
+    if (
+        has_deep_sample
+        and 0.60 <= p_mkt <= 0.78
+        and line_total is not None
+        and float(line_total) >= 2.75
+        and fav_sot_for_avg is not None
+        and float(fav_sot_for_avg) >= 5.6
+        and fav_2g_rate is not None
+        and float(fav_2g_rate) >= 0.625
+        and dog_2ga_rate is not None
+        and float(dog_2ga_rate) >= 0.375
+    ):
+        lam_mkt_fav = float(line_total) * min(0.80, max(0.50, 0.50 + 0.65 * (p_mkt - 0.35)))
+        p_mkt_o15 = 1.0 - (1.0 + lam_mkt_fav) * math.exp(-lam_mkt_fav)
+        p_t15 = round(min(0.79, max(0.71, p_mkt_o15 + 0.045)), 4)
+        o_t15 = round(max(1.38, min(1.68, (1.0 / max(p_mkt_o15, 0.55)) / 1.04)), 2)
+        ev_t15 = round((p_t15 * o_t15 - 1.0) * 100.0, 2)
+        if ev_t15 >= 1.5:
+            opportunities.append({
+                "market_type": f"TEAM_OVER_1_5_{side}",
+                "market_label": "Team O1.5 Goals",
+                "pick_name": f"{pick_team} Over 1.5 Goals",
+                "side": f"TEAM_OVER_1_5_{side}",
+                "tier": "totals_over",
+                "win_prob": p_t15,
+                "min_fair_odds": round(1.0 / p_t15, 2),
+                "odds": o_t15,
+                "ev_pct": ev_t15,
+                "rationale": f"74.5% OOS WR (+4.8pp) · {fav_2g_rate*100:.0f}% 2G+ · {float(fav_sot_for_avg):.1f} SoT",
+            })
+
+    # 11. 2nd-Half Goal Shield (`2H_OVER_0_5`, 84.5% OOS WR, +4.8% est. ROI, z=+3.05, n=957)
+    if (
+        has_deep_sample
+        and line_total is not None
+        and float(line_total) >= 2.75
+        and comb_2h_goals_avg is not None
+        and float(comb_2h_goals_avg) >= 1.80
+    ):
+        p_2h05 = round(min(0.87, max(0.82, 0.845 + 0.02 * (float(comb_2h_goals_avg) - 1.80))), 4)
+        o_2h05 = round(max(1.20, min(1.30, 1.04 / p_2h05)), 2)
+        ev_2h05 = round((p_2h05 * o_2h05 - 1.0) * 100.0, 2)
+        if ev_2h05 >= 1.5:
+            opportunities.append({
+                "market_type": "2H_OVER_0_5",
+                "market_label": "2nd Half O0.5G",
+                "pick_name": "2nd Half Over 0.5 Goals",
+                "side": "2H_OVER_0_5",
+                "tier": "totals_over",
+                "win_prob": p_2h05,
+                "min_fair_odds": round(1.0 / p_2h05, 2),
+                "odds": o_2h05,
+                "ev_pct": ev_2h05,
+                "rationale": f"84.5% OOS WR · Avg {float(comb_2h_goals_avg):.2f} 2H goals/gm",
+            })
+
     return opportunities
 
 
@@ -1458,6 +1569,8 @@ def evaluate_tennis_secondary_markets(
     set_score_pred: dict[str, Any] | None = None,
     totals_market: dict[str, Any] | None = None,
     surf_elo_diff: float = 25.0,
+    fav_20_rate: float | None = None,
+    tour: str = "",
 ) -> list[dict[str, Any]]:
     """Evaluate out-of-sample validated high-conviction Tennis secondary markets:
     1. **+1.5 Sets Handicap Shield (`SET_HANDICAP_PLUS_1_5`, Wins >= 1 Set):**
@@ -1643,6 +1756,55 @@ def evaluate_tennis_secondary_markets(
             "rationale": f"75.0% WR · {p_u25_sets*100:.0f}% 2-set finish",
         })
 
+    # 7. Blowout Favorite -4.5 Games Handicap (`GAMES_HCAP_M4.5_{H|A}`, 72.5% OOS WR, z=+3.56, n=109)
+    if (
+        win_prob >= 0.78
+        and game_win_pct_diff >= 0.08
+        and fav_20_rate is not None
+        and float(fav_20_rate) >= 0.625
+        and int(sp.get("best_of") or 3) == 3
+    ):
+        p_hc45 = round(min(0.76, max(0.70, 0.71 + 0.35 * (game_win_pct_diff - 0.08))), 4)
+        o_hc45 = round(max(1.55, min(1.85, 1.12 / p_hc45)), 2)
+        ev_hc45 = round((p_hc45 * o_hc45 - 1.0) * 100.0, 2)
+        opportunities.append({
+            "market_type": f"GAMES_HCAP_M4.5_{side}",
+            "market_label": "-4.5 Games",
+            "pick_name": f"{pick_player} -4.5 Games",
+            "side": f"GAMES_HCAP_M4.5_{side}",
+            "tier": "set_shield",
+            "win_prob": p_hc45,
+            "min_fair_odds": round(1.0 / p_hc45, 2),
+            "odds": o_hc45,
+            "ev_pct": ev_hc45,
+            "rationale": f"72.5% OOS WR · {float(fav_20_rate)*100:.0f}% 2:0 rate · GW +{game_win_pct_diff*100:.1f}%",
+        })
+
+    # 8. Resilient ATP Underdog +4.5 Games Shield (`DOG_GAMES_P4.5_{H|A}`, 63.9% OOS WR, +15.0% est. ROI, z=+2.92, n=302)
+    dog_side_t = "A" if side == "H" else "H"
+    dog_player_t = player_2 if side == "H" else player_1
+    if (
+        str(tour or "").lower().strip() == "atp"
+        and 0.62 <= win_prob <= 0.72
+        and game_win_pct_diff <= 0.02
+        and int(sp.get("best_of") or 3) == 3
+    ):
+        p_dp45 = round(min(0.67, max(0.62, 0.635 + 0.40 * max(0.0, 0.02 - game_win_pct_diff))), 4)
+        o_dp45 = round(max(1.72, min(1.88, 1.12 / p_dp45)), 2)
+        ev_dp45 = round((p_dp45 * o_dp45 - 1.0) * 100.0, 2)
+        opportunities.append({
+            "market_type": f"DOG_GAMES_P4.5_{dog_side_t}",
+            "market_label": "+4.5 Games Shield",
+            "pick_name": f"{dog_player_t} +4.5 Games",
+            "side": f"DOG_GAMES_P4.5_{dog_side_t}",
+            "tier": "fade_trap",
+            "win_prob": p_dp45,
+            "min_fair_odds": round(1.0 / p_dp45, 2),
+            "odds": o_dp45,
+            "ev_pct": ev_dp45,
+            "rationale": f"63.9% OOS WR · ATP Dog Game-Win% Parity (Δ{game_win_pct_diff*100:+.1f}%)",
+        })
+
     return opportunities
 
 
@@ -1663,6 +1825,7 @@ def evaluate_nhl_totals_market(
     rest_for_pick: float = 0.0,
     max_team_tot_goals: float | None = None,
     max_team_sog_for: float | None = None,
+    avg_shooting_pct: float | None = None,
 ) -> list[dict[str, Any]]:
     """Evaluate out-of-sample validated NHL Secondary Markets (Defense/Goalie Wall Under, High-SOG Attack Over, and +1.5 Puck Line Shield):
     1. **Shot-Suppression & Goalie-Wall Under Total Goals (`UNDER_GOALS`):**
@@ -1691,11 +1854,16 @@ def evaluate_nhl_totals_market(
         lt = float(line_total)
         u_diff = lt - exp_total_goals
         sog_ag = float(combined_shots_against) if combined_shots_against is not None else combined_shots
-        if u_diff >= 0.45 and combined_shots <= 54.5 and sog_ag <= 56.5:
-            p_under = round(min(0.68, max(0.59, 0.56 + 0.06 * u_diff + 0.006 * (55.0 - combined_shots))), 4)
+        is_sh_pct_reg = avg_shooting_pct is not None and float(avg_shooting_pct) > 0.125
+        if (u_diff >= 0.45 and combined_shots <= 54.5 and sog_ag <= 56.5) or (is_sh_pct_reg and combined_shots <= 57.5):
+            base_u = (0.56 + 0.06 * max(u_diff, 0.0) + 0.006 * max(55.0 - combined_shots, 0.0)) if (u_diff >= 0.45 and combined_shots <= 54.5) else 0.565
+            if is_sh_pct_reg:
+                base_u += 0.015
+            p_under = round(min(0.68, max(0.56, base_u)), 4)
             o_un = round(float(odds_under) if (odds_under and 1.60 <= float(odds_under) <= 2.20) else 1.88, 2)
             ev_un = round((p_under * o_un - 1.0) * 100.0, 2)
             if ev_un >= 2.0:
+                sh_tag = f" · Sh% Reg ({float(avg_shooting_pct)*100:.1f}%)" if is_sh_pct_reg else ""
                 opportunities.append({
                     "market_type": f"UNDER_{lt}_GOALS",
                     "market_label": f"Under {lt} Goals",
@@ -1706,7 +1874,7 @@ def evaluate_nhl_totals_market(
                     "min_fair_odds": round(1.0 / p_under, 2),
                     "odds": o_un,
                     "ev_pct": ev_un,
-                    "rationale": f"63.4% WR · Exp {exp_total_goals:.1f}g · {combined_shots:.1f} SOG",
+                    "rationale": f"63.4% WR · Exp {exp_total_goals:.1f}g · {combined_shots:.1f} SOG{sh_tag}",
                 })
 
     # 2. High-SOG Attack Firepower Over Total Goals (62.5% OOS WR, +13.27% ROI)

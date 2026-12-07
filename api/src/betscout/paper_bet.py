@@ -712,6 +712,8 @@ def scan_upcoming_tennis(
                             set_score_pred=set_pred,
                             totals_market=t_tot_mkt,
                             surf_elo_diff=round(sgn * d_elo_surf * 400.0, 1),
+                            fav_20_rate=fav_ss_rate,
+                            tour=lg,
                         )
                         p1_hs, p1_flag = _extract_tennis_media(p1)
                         p2_hs, p2_flag = _extract_tennis_media(p2)
@@ -1170,7 +1172,8 @@ def build_frozen_model_and_team_state(
     all_rows = conn.execute(
         """
         SELECT m.*, d.home_sot, d.away_sot, d.home_poss, d.away_poss, d.home_fouls, d.away_fouls,
-               d.home_corners, d.away_corners, d.home_yellow, d.away_yellow, d.home_red, d.away_red
+               d.home_corners, d.away_corners, d.home_yellow, d.away_yellow, d.home_red, d.away_red,
+               d.ht_home, d.ht_away
         FROM matches m
         LEFT JOIN match_details d ON m.league = d.league AND m.event_id = d.event_id
         WHERE m.sport = 'soccer' AND m.outcome IS NOT NULL AND m.home_score IS NOT NULL
@@ -1197,6 +1200,11 @@ def build_frozen_model_and_team_state(
         sot_d = (r["home_sot"] - r["away_sot"]) if (r["home_sot"] is not None and r["away_sot"] is not None) else 0.0
         h_cards = float((r["home_yellow"] or 0.0) + (r["home_red"] or 0.0)) if r["home_yellow"] is not None else 2.0
         a_cards = float((r["away_yellow"] or 0.0) + (r["away_red"] or 0.0)) if r["away_yellow"] is not None else 2.0
+        g_2h_tot = (
+            float((hs + as_) - (r["ht_home"] + r["ht_away"]))
+            if (r["ht_home"] is not None and r["ht_away"] is not None)
+            else None
+        )
         h_rec = {
             "s_gd": s_gd,
             "sot_d": sot_d,
@@ -1210,6 +1218,7 @@ def build_frozen_model_and_team_state(
             "corners_for": float(r["home_corners"]) if r["home_corners"] is not None else 5.0,
             "corners_ag": float(r["away_corners"]) if r["away_corners"] is not None else 5.0,
             "cards_for": h_cards,
+            "g_2h_tot": g_2h_tot,
         }
         a_rec = {
             "s_gd": -s_gd,
@@ -1224,6 +1233,7 @@ def build_frozen_model_and_team_state(
             "corners_for": float(r["away_corners"]) if r["away_corners"] is not None else 4.5,
             "corners_ag": float(r["home_corners"]) if r["home_corners"] is not None else 5.0,
             "cards_for": a_cards,
+            "g_2h_tot": g_2h_tot,
         }
         hist[hk].append(h_rec)
         hist[ak].append(a_rec)
@@ -1670,7 +1680,7 @@ def settle_pending_paper_bets(db_path: Path) -> int:
                     continue
                 both_scored = (hs_g >= 1 and as_g >= 1)
                 won = both_scored if side_up == "BTTS_YES" else (not both_scored)
-            elif side_up == "HT_OVER_0_5":
+            elif side_up in ("HT_OVER_0_5", "2H_OVER_0_5"):
                 if hs_g is None or as_g is None:
                     continue
                 if "(" in final_sc:
@@ -1678,7 +1688,11 @@ def settle_pending_paper_bets(db_path: Path) -> int:
                     if "-" in ht_part:
                         h1_s, a1_s = ht_part.split("-", 1)
                         if h1_s.strip().isdigit() and a1_s.strip().isdigit():
-                            won = (int(h1_s.strip()) + int(a1_s.strip())) >= 1
+                            ht_tot = int(h1_s.strip()) + int(a1_s.strip())
+                            if side_up == "HT_OVER_0_5":
+                                won = ht_tot >= 1
+                            else:
+                                won = ((hs_g + as_g) - ht_tot) >= 1
                         else:
                             continue
                     else:
@@ -1687,6 +1701,11 @@ def settle_pending_paper_bets(db_path: Path) -> int:
                     won = False
                 else:
                     continue
+            elif side_up.startswith("TEAM_OVER_1_5_"):
+                if hs_g is None or as_g is None:
+                    continue
+                my_g = hs_g if side_up.endswith("_H") else as_g
+                won = my_g >= 2
             elif side_up in ("OVER_2_5", "OVER_1_5", "UNDER_2_5") or side_up.startswith(("OVER_GOALS_", "UNDER_GOALS_", "OVER_POINTS_", "UNDER_POINTS_")):
                 if hs_g is None or as_g is None:
                     continue
@@ -1763,7 +1782,7 @@ def settle_pending_paper_bets(db_path: Path) -> int:
                 if hs_g is None or as_g is None:
                     continue
                 won = (hs_g + as_g) == 2
-            elif side_up.startswith("GAMES_HCAP_M3.5_"):
+            elif side_up.startswith(("GAMES_HCAP_M3.5_", "GAMES_HCAP_M4.5_", "DOG_GAMES_P4.5_")):
                 if "(" not in final_sc:
                     continue
                 t_side_c = "H" if side_up.endswith("_H") else "A"
@@ -1779,7 +1798,12 @@ def settle_pending_paper_bets(db_path: Path) -> int:
                 if (h_gms + a_gms) <= 0:
                     continue
                 margin_g = (h_gms - a_gms) if t_side_c == "H" else (a_gms - h_gms)
-                won = margin_g >= 4
+                if side_up.startswith("GAMES_HCAP_M3.5_"):
+                    won = margin_g >= 4
+                elif side_up.startswith("GAMES_HCAP_M4.5_"):
+                    won = margin_g >= 5
+                else:
+                    won = margin_g >= -4
             elif side_up.startswith(("UNDER_GAMES_", "OVER_GAMES_")):
                 if "(" not in final_sc:
                     continue
@@ -1799,7 +1823,7 @@ def settle_pending_paper_bets(db_path: Path) -> int:
                     won = (tot_gms < g_ln) if is_un_g else (tot_gms > g_ln)
                 except Exception:
                     continue
-            elif side_up in ("CORNERS_OVER_8_5", "CORNERS_OVER_9_5", "CARDS_OVER_3_5") or side_up.startswith("TEAM_CORNERS_O4.5_"):
+            elif side_up in ("CORNERS_OVER_8_5", "CORNERS_OVER_9_5", "CORNERS_UNDER_10_5", "CARDS_OVER_3_5", "CARDS_UNDER_4_5") or side_up.startswith("TEAM_CORNERS_O4.5_"):
                 if sp != "soccer":
                     continue
                 if not sd:
@@ -1815,11 +1839,20 @@ def settle_pending_paper_bets(db_path: Path) -> int:
                     if det_sc[30] is None or det_sc[31] is None:
                         continue
                     won = (float(det_sc[30]) + float(det_sc[31])) >= 10.0
+                elif side_up == "CORNERS_UNDER_10_5":
+                    if det_sc[30] is None or det_sc[31] is None:
+                        continue
+                    won = (float(det_sc[30]) + float(det_sc[31])) <= 10.0
                 elif side_up.startswith("TEAM_CORNERS_O4.5_"):
                     if det_sc[30] is None or det_sc[31] is None:
                         continue
                     my_c = float(det_sc[30]) if side_up.endswith("_H") else float(det_sc[31])
                     won = my_c >= 5.0
+                elif side_up == "CARDS_UNDER_4_5":
+                    if det_sc[36] is None or det_sc[37] is None:
+                        continue
+                    tot_cards = float(det_sc[36] or 0) + float(det_sc[37] or 0) + float(det_sc[38] or 0) + float(det_sc[39] or 0)
+                    won = tot_cards <= 4.0
                 else:
                     if det_sc[36] is None or det_sc[37] is None:
                         continue
@@ -2248,6 +2281,12 @@ def scan_upcoming_other_sports(
                             float(np.mean([x.get("sot_for", 28.0) for x in oh_dq])),
                             float(np.mean([x.get("sot_for", 28.0) for x in oa_dq])),
                         )
+                        h_sh_pct_nhl = float(np.mean([x["gf"] for x in oh_dq])) / max(
+                            float(np.mean([x.get("sot_for", 28.0) for x in oh_dq])), 15.0
+                        )
+                        a_sh_pct_nhl = float(np.mean([x["gf"] for x in oa_dq])) / max(
+                            float(np.mean([x.get("sot_for", 28.0) for x in oa_dq])), 15.0
+                        )
                         sec_opps_us = evaluate_nhl_totals_market(
                             home=home,
                             away=away,
@@ -2265,6 +2304,7 @@ def scan_upcoming_other_sports(
                             rest_for_pick=rest_for_pick,
                             max_team_tot_goals=max_tm_tot,
                             max_team_sog_for=max_tm_sog,
+                            avg_shooting_pct=0.5 * (h_sh_pct_nhl + a_sh_pct_nhl),
                         )
                     elif lg in ("nba", "wnba", "ncaam", "ncaaw", "nbl", "fiba"):
                         sec_opps_us = evaluate_nba_secondary_markets(
@@ -3224,6 +3264,24 @@ def scan_upcoming_and_log_paper_bets(
                     float(np.mean([x.get("fouls", 11.0) for x in oh]))
                     + float(np.mean([x.get("fouls", 11.0) for x in oa]))
                 )
+                fav_2g_rate_v = (
+                    float(np.mean([1.0 if x.get("gf", 0.0) >= 2.0 else 0.0 for x in fav_oh]))
+                    if fav_oh
+                    else None
+                )
+                dog_2ga_rate_v = (
+                    float(np.mean([1.0 if x.get("ga", 0.0) >= 2.0 else 0.0 for x in dog_oh]))
+                    if dog_oh
+                    else None
+                )
+                fav_sot_for_v = float(np.mean([x.get("sot_for", 4.0) for x in fav_oh])) if fav_oh else None
+                h_2h_vals = [float(x["g_2h_tot"]) for x in oh if x.get("g_2h_tot") is not None]
+                a_2h_vals = [float(x["g_2h_tot"]) for x in oa if x.get("g_2h_tot") is not None]
+                comb_2h_avg_v = (
+                    0.5 * (float(np.mean(h_2h_vals)) + float(np.mean(a_2h_vals)))
+                    if (h_2h_vals and a_2h_vals)
+                    else None
+                )
                 best_candidate["secondary_opportunities"] = evaluate_soccer_secondary_markets(
                     home=home,
                     away=away,
@@ -3260,6 +3318,10 @@ def scan_upcoming_and_log_paper_bets(
                     comb_fouls_avg=comb_fl_avg_v,
                     n_hist_home=len(raw_oh) if raw_oh is not None else 0,
                     n_hist_away=len(raw_oa) if raw_oa is not None else 0,
+                    fav_2g_rate=fav_2g_rate_v,
+                    dog_2ga_rate=dog_2ga_rate_v,
+                    fav_sot_for_avg=fav_sot_for_v,
+                    comb_2h_goals_avg=comb_2h_avg_v,
                 )
                 if best_candidate["is_live"]:
                     best_candidate["live_momentum"] = _evaluate_inplay_soccer_momentum(
@@ -4772,14 +4834,22 @@ def format_paper_bet_pick_label(home: str, away: str, side: str) -> str:
         return "BTTS No (Clean-Sheet Wall)"
     if s == "HT_OVER_0_5":
         return "1st Half Over 0.5 Goals"
+    if s == "2H_OVER_0_5":
+        return "2nd Half Over 0.5 Goals"
+    if s.startswith("TEAM_OVER_1_5_"):
+        return f"{home if s.endswith('_H') else away} Over 1.5 Goals"
     if s == "CORNERS_OVER_8_5":
         return "Over 8.5 Corners"
     if s == "CORNERS_OVER_9_5":
         return "Over 9.5 Corners"
+    if s == "CORNERS_UNDER_10_5":
+        return "Under 10.5 Corners"
     if s.startswith("TEAM_CORNERS_O4.5_"):
         return f"{home if s.endswith('_H') else away} Over 4.5 Corners"
     if s == "CARDS_OVER_3_5":
         return "Over 3.5 Cards"
+    if s == "CARDS_UNDER_4_5":
+        return "Under 4.5 Cards"
     if s == "OVER_1_5_ROUNDS":
         return "Over 1.5 Rounds"
     if s.startswith("OVER_GOALS_"):
@@ -4804,6 +4874,14 @@ def format_paper_bet_pick_label(home: str, away: str, side: str) -> str:
         return f"{home} -3.5 Games"
     if s == "GAMES_HCAP_M3.5_A":
         return f"{away} -3.5 Games"
+    if s == "GAMES_HCAP_M4.5_H":
+        return f"{home} -4.5 Games"
+    if s == "GAMES_HCAP_M4.5_A":
+        return f"{away} -4.5 Games"
+    if s == "DOG_GAMES_P4.5_H":
+        return f"{home} +4.5 Games"
+    if s == "DOG_GAMES_P4.5_A":
+        return f"{away} +4.5 Games"
     if s == "SPREAD_M2.5_H":
         return f"{home} -2.5 (0:2.5)"
     if s == "SPREAD_M2.5_A":

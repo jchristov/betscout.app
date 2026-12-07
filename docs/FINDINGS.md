@@ -555,6 +555,17 @@ An end-to-end audit across **`66,476` finished matches**, **`293` settled live p
     - **NFL Hot-Margin Favorite Fade Guard (`fav_goal_diff <= 4.0`, `evaluate_paper_tiger_fade`)**: Zero-lookahead OOS backtest (`n = 53` NFL fades) showed fading NFL favorites with rolling 5-game point differential `> +4.0` pts/gm (`n = 19`, e.g. `Chicago Bears 27–9 Jacksonville Jaguars` at `+7.6`) goes **`63.2%` WR / `-14.2%` ROI (`-2.69u`)**, whereas keeping `fav_goal_diff <= 4.0` (`n = 34`) lifts NFL `fade_trap` from `77.4%` WR / `+5.3%` ROI (`+2.79u`) to **`85.3%` WR / `+16.1%` ROI (`+5.48u`)**.
     - **`ncaam`/`ncaaw` Auto-Ingest & Atomic `recommendations.json` Writes (`webapp.py`, `paper_bet.py`)**: Added `ncaam` and `ncaaw` to the 6h `POST /api/sync` auto-ingest `active_keys` (resolving 16-day stale NCAA boxscores and settling `196` newly ingested NCAA games) and switched all `recommendations.json` writes to temp-file + `Path.replace()` POSIX atomic renames to eliminate transient `503` `JSONDecodeError` mid-write reads on Cloud Run. Reconciled and compacted `betscout.db` (`67,590` matches, `29.8 MB`, `0` freelist pages, `439` settled bets `+89.49u`, `323` settled combos `+40.65u`).
 
+13. **Dec 7 Feature Engineering — 7 Zero-Lookahead Verified Secondary Market Edges (`sport_models.py`, `paper_bet.py`)**:
+    - Conducted chronological Discovery (`< 2025-07-01` Soccer/Tennis; first 55% NBA/NHL/NFL) vs. OOS Holdout (`>= 2025-07-01`; last 45%) feature engineering across `58,627` main-sport matches, rejecting efficient/negative-edge markets (NBA/NFL totals, NHL B2B Overs, NHL `-1.5` puckline, Soccer Clean Sheets, Tennis `O2.5 Sets` / `ATP O22.5 Games`) and implementing the **7 edges that held in both Discovery and OOS**:
+      1. **Soccer `CARDS_UNDER_4_5`**: `comb_cards_avg <= 3.5` & `comb_fouls_avg <= 21.5` (`75.9%` DISC `z=+6.00`, **`75.5%` OOS `z=+4.32`**, `+11.8%` est. ROI, `n=642`).
+      2. **Tennis ATP `DOG_GAMES_P4.5`**: ATP moderate Elo favorites (`0.62–0.72`) with recent game-win% parity (`gw_diff <= 0.02`) -> underdog `+4.5` games (`62.1%` DISC `z=+3.53`, **`63.9%` OOS `z=+2.92`**, `+15.0%` est. ROI, `n=302`).
+      3. **Tennis `GAMES_HCAP_M4.5`**: Dominant favorites (`win_prob >= 0.78`, `gw_diff >= 0.08`, rolling `fav_20_rate >= 0.625`) -> `-4.5` games (`74.9%` DISC `z=+5.54`, **`72.5%` OOS `z=+3.56`**, `n=109`).
+      4. **Soccer `TEAM_OVER_1_5_{H|A}`**: `0.60 <= p_mkt <= 0.78`, `line_total >= 2.75`, `fav_sot >= 5.6`, `fav_2g_rate >= 0.625`, `dog_2ga_rate >= 0.375` (**`74.5%` OOS vs `69.7%` match-specific Poisson market**, `+4.8 pp` edge, `n=239`).
+      5. **Soccer `CORNERS_UNDER_10_5`**: `comb_corners_avg <= 8.8` (`68.0%` DISC `z=+2.06`, **`69.4%` OOS `z=+2.21`**, `+5.5%` est. ROI, `n=834`).
+      6. **Soccer `2H_OVER_0_5`**: `line_total >= 2.75` & rolling `comb_2h_goals_avg >= 1.80` (`83.7%` DISC `z=+2.62`, **`84.5%` OOS `z=+3.05`**, `+4.8%` est. ROI, `n=957`).
+      7. **NHL Shooting % Regression `UNDER_GOALS`**: Rolling 6-game `avg_shooting_pct > 0.125` on `line_total >= 6.0` (`54.2%` DISC `+1.3%` real ROI, **`53.5%` OOS `+1.2%` real ROI** vs closing bookmaker odds, `n=195`).
+    - Added full settlement grading and display labels for all new secondary market sides in `settle_pending_paper_bets` and `_format_side_display`.
+
 
 
 

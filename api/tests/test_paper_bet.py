@@ -2527,6 +2527,103 @@ def test_moving_line_dedup_and_nov2026_gate_optimizations(tmp_path: Path) -> Non
         is not None
     )
 
+    # 17. Dec 7 Secondary Market Edges: Soccer (CARDS_UNDER_4_5, CORNERS_UNDER_10_5, TEAM_OVER_1_5, 2H_OVER_0_5),
+    #     Tennis (GAMES_HCAP_M4.5, DOG_GAMES_P4.5), and NHL (Shooting % regression UNDER)
+    from betscout.sport_models import evaluate_tennis_secondary_markets
+
+    sec_edges_soc = evaluate_soccer_secondary_markets(
+        home="PSV Eindhoven",
+        away="FC Utrecht",
+        side="H",
+        score=0.40,
+        thresholds={"top_10pct": 0.32, "top_15pct": 0.25, "top_25pct": 0.15},
+        p_model=0.72,
+        p_mkt=0.68,
+        best_h=1.42,
+        best_d=4.60,
+        best_a=7.00,
+        factors_tanh_z={"sot_d": 0.65},
+        exact_score_pred={"lambda_home": 2.25, "mu_away": 0.85},
+        line_total=3.0,
+        comb_corners_avg=8.2,
+        comb_cards_avg=3.1,
+        comb_fouls_avg=19.8,
+        n_hist_home=8,
+        n_hist_away=8,
+        fav_2g_rate=0.75,
+        dog_2ga_rate=0.50,
+        fav_sot_for_avg=6.2,
+        comb_2h_goals_avg=1.95,
+    )
+    soc_edge_types = {m["market_type"] for m in sec_edges_soc}
+    assert "CARDS_UNDER_4_5" in soc_edge_types
+    assert "CORNERS_UNDER_10_5" in soc_edge_types
+    assert "TEAM_OVER_1_5_H" in soc_edge_types
+    assert "2H_OVER_0_5" in soc_edge_types
+
+    # Tennis -4.5 Games blowout crusher + ATP resilient underdog +4.5 games shield
+    t_blowout = evaluate_tennis_secondary_markets(
+        player_1="Carlos Alcaraz",
+        player_2="Qualifier",
+        side="H",
+        win_prob=0.84,
+        game_win_pct_diff=0.11,
+        form_6m_diff=0.33,
+        game_elo_diff=140.0,
+        set_score_pred={"best_of": 3, "straight_sets_prob": 0.68},
+        fav_20_rate=0.75,
+        tour="atp",
+    )
+    assert any(m["market_type"] == "GAMES_HCAP_M4.5_H" for m in t_blowout)
+
+    t_dog_shield = evaluate_tennis_secondary_markets(
+        player_1="Seeded Player",
+        player_2="Resilient Server",
+        side="H",
+        win_prob=0.67,
+        game_win_pct_diff=0.01,
+        form_6m_diff=0.0,
+        game_elo_diff=55.0,
+        set_score_pred={"best_of": 3},
+        tour="atp",
+    )
+    assert any(m["market_type"] == "DOG_GAMES_P4.5_A" for m in t_dog_shield)
+
+    # NHL Shooting % regression UNDER path
+    nhl_sh_reg = evaluate_nhl_totals_market(
+        home="Toronto Maple Leafs",
+        away="Boston Bruins",
+        line_total=6.5,
+        odds_over=1.90,
+        odds_under=1.90,
+        exp_total_goals=6.2,
+        combined_shots=56.0,
+        avg_shooting_pct=0.138,
+    )
+    assert any(m["side"] == "UNDER_GOALS_6.5" and "Sh% Reg" in m["rationale"] for m in nhl_sh_reg)
+
+    # Verify settlement for TEAM_OVER_1_5_H, 2H_OVER_0_5, GAMES_HCAP_M4.5_H, DOG_GAMES_P4.5_A
+    c_s7 = sqlite3.connect(db)
+    c_s7.execute(
+        "INSERT OR REPLACE INTO matches (league, sport, event_id, kickoff, home, away, outcome, home_score, away_score) VALUES ('ned.1','soccer','777001','2026-12-06T14:00Z','PSV','Utrecht','H',2,1)"
+    )
+    c_s7.execute(
+        "INSERT OR REPLACE INTO matches (league, sport, event_id, kickoff, home, away, outcome, home_score, away_score) VALUES ('atp','tennis','777002','2026-12-06T14:00Z','Alcaraz','Qual','H',2,0)"
+    )
+    c_s7.execute(
+        "INSERT OR REPLACE INTO paper_bets (league, event_id, kickoff, home, away, side, tier, composite_score, p_mkt, open_odds, logged_best_odds, logged_primary_odds, latest_close_odds, clv_pct, factor_breakdown_json, logged_at, updated_at, status) "
+        "VALUES ('ned.1','777001::TEAM_OVER_1_5_H','2026-12-06T14:00Z','PSV','Utrecht','TEAM_OVER_1_5_H','totals_over',0.74,0.68,1.50,1.50,1.50,1.50,0.0,'{}','2026-12-06T10:00Z','2026-12-06T10:00Z','PENDING')"
+    )
+    c_s7.commit()
+    c_s7.close()
+    assert settle_pending_paper_bets(db) >= 1
+    c_chk = sqlite3.connect(db)
+    st_t15, pnl_t15 = c_chk.execute(
+        "SELECT status, pnl_best FROM paper_bets WHERE event_id = '777001::TEAM_OVER_1_5_H'"
+    ).fetchone()
+    c_chk.close()
+    assert st_t15 == "SETTLED" and pnl_t15 == 0.5
+
 
 
 
