@@ -2624,6 +2624,25 @@ def test_moving_line_dedup_and_nov2026_gate_optimizations(tmp_path: Path) -> Non
     c_chk.close()
     assert st_t15 == "SETTLED" and pnl_t15 == 0.5
 
+    # 18. Dec 8 audit: NBA fade_trap is disabled (rolling FG% deficit is mean-reverting, -12.2% OOS ROI across n=94)
+    assert (
+        evaluate_paper_tiger_fade(
+            "nba",
+            "Indiana Pacers",
+            "Miami Heat",
+            "H",
+            1.62,
+            2.36,
+            eff_diff_fav=-2.5,
+            fav_gap_pp=-12.0,
+            dog_goal_diff=2.0,
+            dog_win_rate_3=0.67,
+            dog_last_margin=5.0,
+            league="nba",
+        )
+        is None
+    )
+
 
 
 

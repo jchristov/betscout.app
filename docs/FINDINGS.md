@@ -566,6 +566,10 @@ An end-to-end audit across **`66,476` finished matches**, **`293` settled live p
       7. **NHL Shooting % Regression `UNDER_GOALS`**: Rolling 6-game `avg_shooting_pct > 0.125` on `line_total >= 6.0` (`54.2%` DISC `+1.3%` real ROI, **`53.5%` OOS `+1.2%` real ROI** vs closing bookmaker odds, `n=195`).
     - Added full settlement grading and display labels for all new secondary market sides in `settle_pending_paper_bets` and `_format_side_display`.
 
+14. **Dec 8 Data Reconciliation & NBA `fade_trap` Removal (`sport_models.py`)**:
+    - Audited overnight Dec 7–8 settlements (`Fiorentina 3–1 Cagliari` swept ML `+0.73u` & `DC_1X` `+0.20u`; `Tennessee Volunteers 78–79 NC State` `-1.00u` at `+2.01%` CLV normal variance; `Indiana Pacers 138–110 Miami Heat` `FADE_SPREAD_P7.5_A` `-1.00u` at `-5.96%` CLV).
+    - Zero-lookahead NBA `+7.5` fade backtest across all NBA `1.48–1.92` favorites (`n = 332`) proved that NBA rolling FG% deficit is **mean-reverting** rather than predictive of a paper-tiger favorite: `eff_diff <= -1.5` went **`56.4%` WR / `-12.2%` ROI (`-11.49u`, `n = 94`)**, and the exact `fade_trap` rule went **`1W–4L` (`20.0%` WR / `-68.4%` ROI)** plus the `Pacers 138–110 Heat` live loss. Disabled the NBA branch in `evaluate_paper_tiger_fade` while keeping profitable NHL (`+8.25%`), NFL (`+16.1%`), and Soccer (`+1.92%`) fade branches intact.
+
 
 
 

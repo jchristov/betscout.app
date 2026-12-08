@@ -3609,11 +3609,23 @@ def scan_upcoming_and_log_paper_bets(
             for sec_opp in (op.get("secondary_opportunities") or [])[:1]:
                 sec_o = float(sec_opp.get("odds") or 0.0)
                 if sec_o > 1.12:
+                    sec_mkt = str(sec_opp.get("market_type") or "")
+                    sec_eid = f"{op['event_id']}::{sec_mkt}"
+                    # Prevent duplicate PENDING totals rows on the same match when the O/U line moves by 0.5–1.0 pts
+                    if sec_mkt.startswith(("OVER_", "UNDER_")) and sec_mkt.endswith(("_POINTS", "_GOALS", "_RUNS")):
+                        dir_p, unit_p = sec_mkt.split("_", 1)[0], sec_mkt.rsplit("_", 1)[-1]
+                        c_tot = _open_db(db_path)
+                        c_tot.execute(
+                            "DELETE FROM paper_bets WHERE league = ? AND event_id LIKE ? AND event_id != ? AND status = 'PENDING'",
+                            (op["league"].lower(), f"{op['event_id']}::{dir_p}_%_{unit_p}", sec_eid),
+                        )
+                        c_tot.commit()
+                        c_tot.close()
                     _upsert_paper_bet(
                         db_path,
                         {
                             "league": op["league"].lower(),
-                            "event_id": f"{op['event_id']}::{sec_opp.get('market_type')}",
+                            "event_id": sec_eid,
                             "kickoff": op["kickoff"],
                             "time_valid": op.get("time_valid", True),
                             "competition_logo": op.get("competition_logo"),

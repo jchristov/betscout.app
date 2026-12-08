@@ -112,7 +112,9 @@ def evaluate_soccer_gate(
         # negative dominance rebound (dom_z < 0.0, e.g. Preston North End 1-0 Southampton @ 1.606) carry heavy road upset risk.
         if str(side).upper() == "A" and p_mkt < 0.68 and dom_z < 0.0:
             return "pass"
-        if h2h_z < 0.20 and not (h2h_z >= -0.20 and sot_z >= 0.75 and disc_z >= 0.30 and ev_pct >= 0.0):
+        if h2h_z < 0.20 and not (
+            h2h_z >= -0.20 and sot_z >= 0.75 and disc_z >= 0.30 and dom_z >= 0.0 and ev_pct >= 0.0
+        ):
             return "pass"
 
     venue_sot_z = float(factors_tanh_z.get("venue_sot_d", sot_z))
@@ -2469,6 +2471,8 @@ def evaluate_paper_tiger_fade(
             return None
         if fav_goal_diff is not None and fav_goal_diff > 0.35:
             return None
+        if dog_goal_diff is not None and dog_goal_diff < -0.50:
+            return None
         if fav_win_rate_5 is not None and fav_win_rate_5 > 0.65:
             return None
         if dog_win_rate_3 is not None and dog_win_rate_3 < 0.33:
@@ -2496,30 +2500,10 @@ def evaluate_paper_tiger_fade(
             }
 
     if sp in ("nba", "basketball"):
-        if (
-            (dog_goal_diff is not None and dog_goal_diff < -4.0)
-            or (dog_last_margin is not None and dog_last_margin <= -15.0)
-            or (dog_win_rate_3 is not None and dog_win_rate_3 < 0.33)
-        ):
-            return None
-        if 1.48 <= fav_odds <= 1.92 and eff_diff_fav <= -1.5 and fav_gap_pp <= -8.0:
-            p_sh = 0.72
-            o_sh = round(max(1.42, min(1.62, dog_odds * 0.72)), 2)
-            ev_sh = round((p_sh * o_sh - 1.0) * 100.0, 2)
-            hcp_dog_nba = "7.5:0" if dog_side == "H" else "0:7.5"
-            return {
-                "market_type": f"FADE_SPREAD_P7.5_{dog_side}",
-                "market_label": f"Handicap {hcp_dog_nba}",
-                "pick_name": f"{dog_team} +7.5 ({hcp_dog_nba} · Fade {fav_team})",
-                "side": f"SPREAD_P7.5_{dog_side}",
-                "dog_side": dog_side,
-                "tier": "fade_trap",
-                "win_prob": p_sh,
-                "min_fair_odds": round(1.0 / p_sh, 2),
-                "odds": o_sh,
-                "ev_pct": ev_sh,
-                "rationale": f"Fade {fav_team} (FG% {eff_diff_fav:+.1f}%{rec_tag})",
-            }
+        # Disabled after Dec 8 zero-lookahead OOS audit: NBA rolling FG% deficit is mean-reverting rather than
+        # predictive of a paper-tiger favorite (`eff_diff <= -1.5` went 56.4% WR / -12.2% ROI / -11.49u across n=94;
+        # full NBA fade_trap rule went 1W-4L / -68.4% ROI plus Pacers 138-110 Heat live loss at -5.96% CLV).
+        return None
 
     if sp == "soccer" and draw_odds and draw_odds > 1.5:
         if lg_low in ("uefa.nations", "fifa.world", "uefa.wchampions"):
