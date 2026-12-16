@@ -203,12 +203,12 @@ def _build_team_player_attack_history(
                 FROM team_matches
             )
             SELECT league, event_id, kickoff, home, away,
-                   MAX(CASE WHEN tside = 'home' AND rn_lg <= 12 THEN 1 ELSE 0 END) AS inc_lg_h,
-                   MAX(CASE WHEN tside = 'home' AND rn_all <= 12 THEN 1 ELSE 0 END) AS inc_all_h,
-                   MAX(CASE WHEN tside = 'away' AND rn_lg <= 12 THEN 1 ELSE 0 END) AS inc_lg_a,
-                   MAX(CASE WHEN tside = 'away' AND rn_all <= 12 THEN 1 ELSE 0 END) AS inc_all_a
+                   MAX(CASE WHEN tside = 'home' AND rn_lg <= 24 THEN 1 ELSE 0 END) AS inc_lg_h,
+                   MAX(CASE WHEN tside = 'home' AND rn_all <= 24 THEN 1 ELSE 0 END) AS inc_all_h,
+                   MAX(CASE WHEN tside = 'away' AND rn_lg <= 24 THEN 1 ELSE 0 END) AS inc_lg_a,
+                   MAX(CASE WHEN tside = 'away' AND rn_all <= 24 THEN 1 ELSE 0 END) AS inc_all_a
             FROM ranked
-            WHERE rn_lg <= 12 OR rn_all <= 12
+            WHERE rn_lg <= 24 OR rn_all <= 24
             GROUP BY league, event_id, kickoff, home, away
             ORDER BY kickoff, event_id
             """,
@@ -2932,8 +2932,7 @@ def build_recommended_2leg_doubles(
     _pair_pool(shield_candidates, shield_candidates + ml_candidates, "DOUBLE_CHANCE_SHIELD", "Double Chance & +1.5 Handicap", 0.60, 1.38, 2.25, limit=2, require_diff_league=False)
     # 3. Goals & Games O/U Totals Combos (up to 2)
     _pair_pool(totals_candidates, totals_candidates + shield_candidates, "GOALS_GAMES_TOTALS", "Goals & Games O/U Combo", 0.46, 1.55, 2.85, limit=2, require_diff_league=False)
-    # 4. Straight Sets (2:0) & Score Cluster Value Combos (up to 1, tightened to >= 54% combined probability after live -46.5% ROI audit)
-    _pair_pool(plus_candidates, shield_candidates + ml_candidates, "STRAIGHT_SETS_SCORE_CLUSTER", "Straight-Sets & Score-Cluster Plus", 0.54, 1.75, 2.85, limit=1, require_diff_league=False)
+    # 4. STRAIGHT_SETS_SCORE_CLUSTER retired after live audit (2W-7L, -4.72u, -52.4% ROI vs +9.5% to +21.9% on other 4 archetypes).
 
     return doubles[:max_doubles]
 
@@ -3836,6 +3835,18 @@ def _upsert_paper_bet(db_path: Path, pick: dict[str, Any], now_iso: str) -> None
                 (h_logo, a_logo, pick["league"], target_eid),
             )
     else:
+        # Never insert a brand-new paper bet at or after kickoff (prevents stale pre-match odds & missed T-60m XI/RLM
+        # gates when ESPN's scoreboard `state` lags at `'pre'` past kickoff: post-kickoff rows went -25.3% ROI / -4.81u since Nov 28).
+        try:
+            _ko_str = str(pick.get("kickoff") or "").strip()
+            if _ko_str and now_iso:
+                _ko_dt = datetime.fromisoformat(_ko_str.replace("Z", "+00:00"))
+                _now_dt = datetime.fromisoformat(str(now_iso).replace("Z", "+00:00"))
+                if _now_dt >= _ko_dt:
+                    conn.close()
+                    return
+        except Exception:
+            pass
         # Cap non-fade secondary bets at <= 1 PENDING row per (league, base_event_id) to avoid stacking 3-4 correlated bets on one match
         if "::" in target_eid and str(pick.get("tier") or "").lower() != "fade_trap":
             base_id_cap = target_eid.split("::", 1)[0]

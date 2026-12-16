@@ -2643,6 +2643,47 @@ def test_moving_line_dedup_and_nov2026_gate_optimizations(tmp_path: Path) -> Non
         is None
     )
 
+    # 19. Dec 14 audit: _upsert_paper_bet refuses inserting a brand-new row at/after kickoff (blocks -25.3% ROI post-kickoff leak)
+    _upsert_paper_bet(
+        db,
+        {
+            "league": "ger.1",
+            "event_id": "401884707",
+            "kickoff": "2026-12-13T16:30:00Z",
+            "home": "TSG Hoffenheim",
+            "away": "Bayern Munich",
+            "side": "A",
+            "tier": "top_8pct",
+            "score": 0.55,
+            "p_mkt": 0.645,
+            "open_odds": 1.47,
+            "best_odds": 1.47,
+            "primary_odds": 1.47,
+            "close_odds": 1.91,
+            "factors_tanh_z": {},
+        },
+        "2026-12-13T16:35:05Z",
+    )
+    c_pk = sqlite3.connect(db)
+    assert c_pk.execute("SELECT COUNT(*) FROM paper_bets WHERE event_id = '401884707'").fetchone()[0] == 0
+    c_pk.close()
+
+    # 20. Dec 14 audit: STRAIGHT_SETS_SCORE_CLUSTER combo archetype is retired (-52.4% live ROI)
+    tennis_ss_pick = {
+        "tour": "WTA",
+        "event_id": "187601",
+        "kickoff": "2026-12-14T12:10:00Z",
+        "player_1": "Jenny Lim",
+        "player_2": "Lucrezia Stefanini",
+        "pick": "Lucrezia Stefanini",
+        "side": "A",
+        "win_prob": 0.82,
+        "best_odds": 1.27,
+        "set_score_prediction": {"straight_sets_prob": 0.65, "straight_sets_fair_odds": 1.54, "straight_sets_score": "0:2"},
+    }
+    doubles_no_ss = build_recommended_2leg_doubles([valid_soccer], [tennis_ss_pick], [])
+    assert all(d["combo_type"] != "STRAIGHT_SETS_SCORE_CLUSTER" for d in doubles_no_ss)
+
 
 
 

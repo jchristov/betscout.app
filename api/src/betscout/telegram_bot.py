@@ -1214,7 +1214,7 @@ def notify_t60_reminders_to_discord(
             esc_str = f" · 🎲 Target: **{r['exact_score_pred']}**" if r.get("exact_score_pred") else ""
             return (
                 f"• ⏳ **T-{mins_left}m** | {sp_emoji} **{r['home']} vs {r['away']}** (*{comp_lbl}* · 🕒 `{ko_loc}`)\n"
-                f"  ✅ Pick: **{pick_lbl}** @ **{odds_v:.2f}** "
+                f"  👉 Pick: **{pick_lbl}** @ **{odds_v:.2f}** "
                 f"(Win Prob `{wp_v*100:.1f}%`, Fair `{fair_o:.2f}`, Tier `{r.get('tier') or 'high_conf'}`){clv_tag}{esc_str}"
             )
 
@@ -1423,7 +1423,7 @@ def send_free_teaser_to_discord(
         f"🎁 **FREE PICK OF THE DAY (1 of {len(all_bets)} Active Picks):**",
         f"{sp_ico} **{teaser_pick.get('match')}** (*{teaser_pick.get('competition') or teaser_pick.get('sport_league')}*)",
         f"🕒 Start: `{teaser_pick.get('date_local') or teaser_pick.get('date')}`",
-        f"✅ Pick: **{teaser_pick.get('pick_name') or teaser_pick.get('pick')}** (`{wp_pct:.1f}%` Model Win Prob)",
+        f"👉 Pick: **{teaser_pick.get('pick_name') or teaser_pick.get('pick')}** (`{wp_pct:.1f}%` Model Win Prob)",
         f"💰 Odds: **{teaser_pick.get('odds_display')}**{esc_suffix}",
         "",
         f"🔒 **+{locked_cnt} More High-Conviction VIP Picks, Exact-Score Splits & 2-Leg Combos** are live right now!",

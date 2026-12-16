@@ -4838,7 +4838,7 @@ def generate_dashboard_html(
         '',
         icon + ' **' + matchStr + '**',
         ...timeLines,
-        '✅ Pick: **' + pickStr + '**',
+        '👉 Pick: **' + pickStr + '**',
         '💰 Odds: **' + oddsStr + '**' + (esc ? (' · 🎲 Score Proj: **' + esc + '**') : ''),
         '',
         '⚡ *BetScout · Sports Edge & Score Intelligence*'

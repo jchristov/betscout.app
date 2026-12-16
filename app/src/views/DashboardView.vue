@@ -4856,7 +4856,7 @@ async function openShareSinglePickModal(b: BestBetItem) {
     '',
     `${ico} **${b.match}**`,
     `🕒 Match Start: \`${b.date_local || b.date}\``,
-    `✅ Pick: **${b.pick_name || b.pick}**`,
+    `👉 Pick: **${b.pick_name || b.pick}**`,
     `💰 Odds: **${b.odds_display}**${b.exact_score_pick ? ` · 🎲 Score Proj: **${b.exact_score_pick}**` : ''}`,
     '',
     '⚡ *BetScout · Sports Edge & Score Intelligence*',
