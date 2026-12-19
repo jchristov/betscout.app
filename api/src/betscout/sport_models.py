@@ -1828,6 +1828,7 @@ def evaluate_nhl_totals_market(
     max_team_tot_goals: float | None = None,
     max_team_sog_for: float | None = None,
     avg_shooting_pct: float | None = None,
+    any_b2b: bool = False,
 ) -> list[dict[str, Any]]:
     """Evaluate out-of-sample validated NHL Secondary Markets (Defense/Goalie Wall Under, High-SOG Attack Over, and +1.5 Puck Line Shield):
     1. **Shot-Suppression & Goalie-Wall Under Total Goals (`UNDER_GOALS`):**
@@ -1856,7 +1857,7 @@ def evaluate_nhl_totals_market(
         lt = float(line_total)
         u_diff = lt - exp_total_goals
         sog_ag = float(combined_shots_against) if combined_shots_against is not None else combined_shots
-        is_sh_pct_reg = avg_shooting_pct is not None and float(avg_shooting_pct) > 0.125
+        is_sh_pct_reg = (not any_b2b) and avg_shooting_pct is not None and float(avg_shooting_pct) > 0.125
         if (u_diff >= 0.45 and combined_shots <= 54.5 and sog_ag <= 56.5) or (is_sh_pct_reg and combined_shots <= 57.5):
             base_u = (0.56 + 0.06 * max(u_diff, 0.0) + 0.006 * max(55.0 - combined_shots, 0.0)) if (u_diff >= 0.45 and combined_shots <= 54.5) else 0.565
             if is_sh_pct_reg:

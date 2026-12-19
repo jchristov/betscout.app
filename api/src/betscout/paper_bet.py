@@ -2147,8 +2147,19 @@ def scan_upcoming_other_sports(
 
                     sr_pr = lookup_sportradar_daily_odds(home, away, sport=lg_obj.sport, date_ymd=ko[:10])
                     if sr_pr.get("odds_home") and sr_pr.get("odds_away") and not sr_pr.get("odds_draw"):
-                        prices["odds_home"] = max(float(prices["odds_home"] or 0.0), float(sr_pr["odds_home"]))
-                        prices["odds_away"] = max(float(prices["odds_away"] or 0.0), float(sr_pr["odds_away"]))
+                        sr_oh, sr_oa = float(sr_pr["odds_home"]), float(sr_pr["odds_away"])
+                        es_oh, es_oa = float(prices["odds_home"] or 0.0), float(prices["odds_away"] or 0.0)
+                        if es_oh > 1.01 and es_oa > 1.01:
+                            # Guard against reversed/mismatched Sportradar fixture odds (e.g. NCAAW Ohio State 1.02 vs 7.80):
+                            # only merge when both feeds agree on favorite side (or near-even) and prices are within 38%.
+                            same_fav = ((es_oh <= es_oa) == (sr_oh <= sr_oa)) or (min(es_oh, es_oa) >= 1.80)
+                            ratio_ok = (0.72 <= (sr_oh / es_oh) <= 1.38) and (0.72 <= (sr_oa / es_oa) <= 1.38)
+                            if same_fav and ratio_ok:
+                                prices["odds_home"] = max(es_oh, sr_oh)
+                                prices["odds_away"] = max(es_oa, sr_oa)
+                        else:
+                            prices["odds_home"] = sr_oh
+                            prices["odds_away"] = sr_oa
                     if sr_pr.get("line_total") and not prices["line_total"]:
                         prices["line_total"] = sr_pr.get("line_total")
                 except Exception:
@@ -2305,6 +2316,7 @@ def scan_upcoming_other_sports(
                             max_team_tot_goals=max_tm_tot,
                             max_team_sog_for=max_tm_sog,
                             avg_shooting_pct=0.5 * (h_sh_pct_nhl + a_sh_pct_nhl),
+                            any_b2b=(rh <= 1 or ra <= 1),
                         )
                     elif lg in ("nba", "wnba", "ncaam", "ncaaw", "nbl", "fiba"):
                         sec_opps_us = evaluate_nba_secondary_markets(

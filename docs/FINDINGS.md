@@ -578,6 +578,11 @@ An end-to-end audit across **`66,476` finished matches**, **`293` settled live p
     - **Notification Emoji Consistency (`✅ Pick:` -> `👉 Pick:`)**: Replaced `✅ Pick:` with `👉 Pick:` across T-60m reminders and Free Daily Teaser alerts (`telegram_bot.py`) and pick share-card formatters (`dashboard.py`, `DashboardView.vue`), reserving `✅` strictly for settled wins/hits.
     - **Dec 16 Reconciliation (`68,018` matches, `498` settled bets `+85.20u`, `343` settled combos `+34.13u`)**: Confirmed the Dec 14 fixes directly address the Dec 14–16 issues (`Hull City 2–0 Tottenham` primary ML was logged 95m post-kickoff; `1` pending `STRAIGHT_SETS_SCORE_CLUSTER` combo purged), while `Juventus 1–2 Monza` (`+3.12%` CLV) and `Devils 2–3 Rangers` (`+6.29%` CLV, offset by `UNDER_6.5_GOALS` `+0.83u` & `DOUBLE_CHANCE_SHIELD` `+0.71u`) were positive-CLV variance. Compacted `betscout.db` (`27.0 MB`, `0` freelist pages).
 
+16. **Dec 19 Data Reconciliation, Phantom Cross-Feed Odds Sanity Guard & NHL B2B Backup-Goalie Under Veto (`paper_bet.py`, `sport_models.py`)**:
+    - **Cross-Feed Odds Sanity Guard (`scan_upcoming_other_sports`)**: Audited `ncaaw` `Ohio State Buckeyes 79–68 Miami (OH) RedHawks`, which had logged a phantom `7.80` (`+6.80u`, `+663%` CLV) against `1.022` closing odds because `max(espn_odds, sr_odds)` merged a mismatched/inverted Sportradar fixture price. Merging Sportradar 2-way odds into ESPN odds now requires favorite-side agreement and price parity within `0.72x–1.38x`. Reconciled the corrupted `401927085` ledger row to its true `1.022` price (`+0.02u`).
+    - **NHL Shooting % Regression `UNDER` B2B Backup-Goalie Veto (`evaluate_nhl_totals_market`)**: Zero-lookahead NHL backtest (`n = 175`) on `avg_sh_pct > 0.125 & comb_sog <= 57.5` revealed that games with either team on a back-to-back (`any_b2b`, backup goalie, `n = 32`, e.g., `Pittsburgh 5–4 Seattle` `UNDER_6.5_GOALS`) went **`43.8%` WR / `-16.7%` ROI (`-5.33u`)**, whereas non-B2B games (`n = 143`) went **`53.8%` WR / `+1.6%` real ROI (`+2.30u`)** vs closing odds. Blocked the Shooting % regression `UNDER` path when `any_b2b` is True.
+    - Reconciled & compacted `betscout.db` (`68,152` matches, `513` settled bets `+85.60u` after removing the `+6.78u` phantom odds inflation, `349` settled combos `+31.05u`).
+
 
 
 

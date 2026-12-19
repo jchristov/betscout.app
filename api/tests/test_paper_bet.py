@@ -2684,6 +2684,20 @@ def test_moving_line_dedup_and_nov2026_gate_optimizations(tmp_path: Path) -> Non
     doubles_no_ss = build_recommended_2leg_doubles([valid_soccer], [tennis_ss_pick], [])
     assert all(d["combo_type"] != "STRAIGHT_SETS_SCORE_CLUSTER" for d in doubles_no_ss)
 
+    # 21. Dec 19 audit: NHL Shooting % regression UNDER is blocked when either team is on a B2B (backup goalie: -16.7% ROI)
+    nhl_sh_b2b = evaluate_nhl_totals_market(
+        home="Pittsburgh Penguins",
+        away="Seattle Kraken",
+        line_total=6.5,
+        odds_over=1.83,
+        odds_under=2.00,
+        exp_total_goals=6.3,
+        combined_shots=55.0,
+        avg_shooting_pct=0.138,
+        any_b2b=True,
+    )
+    assert all(m["side"] != "UNDER_GOALS_6.5" for m in nhl_sh_b2b)
+
 
 
 
