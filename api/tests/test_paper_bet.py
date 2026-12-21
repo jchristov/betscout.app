@@ -2698,6 +2698,22 @@ def test_moving_line_dedup_and_nov2026_gate_optimizations(tmp_path: Path) -> Non
     )
     assert all(m["side"] != "UNDER_GOALS_6.5" for m in nhl_sh_b2b)
 
+    # 22. Dec 21 audit: NBA contrarian steam-fade OVER_POINTS branch retired (-14.0% post-Oct ROI), Rule 1 kept (+22.9%)
+    nba_steam_fade = evaluate_nba_secondary_markets(
+        home="Miami Heat",
+        away="Chicago Bulls",
+        side="H",
+        p_mkt=0.70,
+        p_elo=0.68,
+        fg_pct_diff=1.5,
+        rest_for_pick=0.0,
+        line_total=224.5,
+        open_line=227.5,
+        odds_over=1.91,
+        exp_total_pts=228.0,
+    )
+    assert nba_steam_fade == []
+
 
 
 

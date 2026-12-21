@@ -583,6 +583,10 @@ An end-to-end audit across **`66,476` finished matches**, **`293` settled live p
     - **NHL Shooting % Regression `UNDER` B2B Backup-Goalie Veto (`evaluate_nhl_totals_market`)**: Zero-lookahead NHL backtest (`n = 175`) on `avg_sh_pct > 0.125 & comb_sog <= 57.5` revealed that games with either team on a back-to-back (`any_b2b`, backup goalie, `n = 32`, e.g., `Pittsburgh 5–4 Seattle` `UNDER_6.5_GOALS`) went **`43.8%` WR / `-16.7%` ROI (`-5.33u`)**, whereas non-B2B games (`n = 143`) went **`53.8%` WR / `+1.6%` real ROI (`+2.30u`)** vs closing odds. Blocked the Shooting % regression `UNDER` path when `any_b2b` is True.
     - Reconciled & compacted `betscout.db` (`68,152` matches, `513` settled bets `+85.60u` after removing the `+6.78u` phantom odds inflation, `349` settled combos `+31.05u`).
 
+17. **Dec 21 Data Reconciliation & NBA Contrarian Steam-Fade Over Removal (`sport_models.py`)**:
+    - Reconciled weekend Dec 19–21 production data (`68,268` matches, **`533` settled bets `+88.14u`** after correcting `ncaaw 401927085`, **`357` settled combos `+31.90u`**; weekend singles `18W–5L` `+2.54u`, combos `5W–4L` `+0.85u`, `2H_OVER_0_5` now `2W–0L`).
+    - Audited `Miami Heat 119–107 Sacramento Kings` (`OVER_POINTS_232.5`) by backtesting both branches of `evaluate_nba_secondary_markets` separately: Rule 1 (`232.5 <= lt <= 239.5 & lt - exp >= 5.0 & fg_diff > 0`) remains strongly profitable (**`68.4%` WR / `+30.8%` ROI** overall; **`64.3%` WR / `+22.9%` ROI** post-Oct 2026, `n = 28`), whereas Rule 2 (`open_line - lt >= 2.0` contrarian steam-fade) collapsed post-Oct 2026 to **`45.0%` WR / `-14.0%` ROI (`-11.23u`, `n = 80`)**. Retired Rule 2 while preserving Rule 1; confirmed `Capitals 2–5 Blues` (`+4.58%` CLV) and `Giants 21–13 Browns` (1-point miss on `+7.5`) were normal variance.
+
 
 
 

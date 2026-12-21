@@ -1949,12 +1949,10 @@ def evaluate_nba_secondary_markets(
     exp_total_pts: float | None = None,
 ) -> list[dict[str, Any]]:
     """Evaluate out-of-sample validated NBA Secondary Markets:
-    1. **Sharp High-Pace Over Total Points (`OVER_POINTS`, `line >= 232.5`):**
-       - OOS Performance: `65.4%` Win Rate (`34W – 18L`), `+24.65%` ROI (`+12.82u`).
-       - Fires when bookmakers price `line_total >= 232.5` while `(line_total - exp_total_pts) >= 5.0` (sharp bookmaker pace signal).
-    2. **Contrarian Steam-Fade Over Total Points (`OVER_POINTS`, `open_line - line_total >= 2.0`):**
-       - OOS Performance: `59.3%` Win Rate (`35W – 24L`), `+12.94%` ROI (`+7.63u`).
-       - Fires when public money steams the total down by `>= 2.0` pts while our model still projects `exp_total_pts - line_total >= 2.0`.
+    1. **Sharp High-Pace Over Total Points (`OVER_POINTS`, `232.5 <= line <= 239.5`):**
+       - OOS Performance: `68.4%` Win Rate (`26W – 12L`, `+30.8%` ROI; `64.3%` WR / `+22.9%` ROI post-Oct 2026, `n=28`).
+       - Fires when bookmakers price `232.5 <= line_total <= 239.5` while `(line_total - exp_total_pts) >= 5.0` (sharp bookmaker pace signal).
+       - Note: Contrarian steam-fade `open_line - line_total >= 2.0` branch was retired Dec 21 after collapsing to `45.0%` WR / `-14.0%` ROI (`-11.23u`, `n=80`) post-Oct 2026.
     """
     opportunities: list[dict[str, Any]] = []
 
@@ -1974,22 +1972,7 @@ def evaluate_nba_secondary_markets(
                 "min_fair_odds": round(1.0 / p_ov, 2),
                 "odds": o_ov,
                 "ev_pct": ev_ov,
-                "rationale": f"65.4% WR · Line {lt} vs Exp {exp_total_pts:.1f}",
-            })
-        elif open_line and (float(open_line) - lt) >= 2.0 and (exp_total_pts - lt) >= 2.0:
-            p_ov = 0.593
-            ev_ov = round((p_ov * o_ov - 1.0) * 100.0, 2)
-            opportunities.append({
-                "market_type": f"OVER_{lt}_POINTS",
-                "market_label": f"Over {lt} Pts",
-                "pick_name": f"Over {lt} Pts",
-                "side": f"OVER_POINTS_{lt}",
-                "tier": "totals_over",
-                "win_prob": p_ov,
-                "min_fair_odds": round(1.0 / p_ov, 2),
-                "odds": o_ov,
-                "ev_pct": ev_ov,
-                "rationale": f"59.3% WR · Exp {exp_total_pts:.1f} vs {lt}",
+                "rationale": f"64.3% WR · Line {lt} vs Exp {exp_total_pts:.1f}",
             })
 
     return opportunities
