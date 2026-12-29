@@ -2949,6 +2949,15 @@ def build_recommended_2leg_doubles(
     return doubles[:max_doubles]
 
 
+def _soccer_drift_veto(league: str, side: str, price: float, drift: float) -> bool:
+    if side not in ("H", "A"):
+        return False
+    threshold = -0.05 if price <= 1.30 else -0.06
+    if side == "A" and league.lower().startswith(("uefa.", "fifa.")):
+        threshold = -0.04
+    return drift <= threshold
+
+
 def scan_upcoming_and_log_paper_bets(
     db_path: Path,
     days_ahead: int = 5,
@@ -3374,11 +3383,28 @@ def scan_upcoming_and_log_paper_bets(
                         except Exception:
                             vetoed_sr_inj = False
 
-                    vetoed_any = vetoed_xi or vetoed_sr_inj
+                    # A late scan may be the last opportunity to check prices before kickoff.
+                    try:
+                        start = datetime.fromisoformat(kickoff.replace("Z", "+00:00"))
+                    except ValueError:
+                        continue
+                    if start.tzinfo is None:
+                        start = start.replace(tzinfo=timezone.utc)
+                    remaining = start - datetime.now(timezone.utc)
+                    if not is_live and remaining <= timedelta(0):
+                        continue
+                    price, close = best_candidate["best_odds"], best_candidate["close_odds"]
+                    vetoed_drift = (
+                        not is_live and timedelta(0) < remaining <= timedelta(minutes=90)
+                        and close > 1 and _soccer_drift_veto(lg.key, best_candidate["side"], price, price / close - 1)
+                    )
+                    vetoed_any = vetoed_xi or vetoed_sr_inj or vetoed_drift
                     if vetoed_xi:
                         best_candidate["action"] = "VETOED_BY_DEPLETED_XI"
                     elif vetoed_sr_inj:
                         best_candidate["action"] = "VETOED_BY_DEPLETED_SQUAD"
+                    elif vetoed_drift:
+                        best_candidate["action"] = "VETOED_ADVERSE_RLM_DRIFT"
                     else:
                         best_candidate["action"] = "PAPER_BET"
                     best_candidate["news_signal"] = {
@@ -3933,12 +3959,13 @@ def refresh_t60_starting_xi_gates(db_path: Path) -> list[dict[str, Any]]:
     min_t60_iso = (now_dt + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
     soon_iso = (now_dt + timedelta(minutes=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = conn.execute(
-        """
+        f"""
         SELECT * FROM paper_bets
         WHERE status = 'PENDING' AND is_live = 0
-          AND kickoff >= ? AND kickoff <= ?
+          AND julianday(kickoff) > julianday(?) AND julianday(kickoff) <= julianday(?)
+          AND (julianday(kickoff) >= julianday(?) OR league IN ({','.join('?' for _ in EXPANDED_SOCCER_LEAGUES)}))
         """,
-        (min_t60_iso, soon_iso),
+        (now_iso, soon_iso, min_t60_iso, *EXPANDED_SOCCER_LEAGUES),
     ).fetchall()
     conn.close()
     if not rows:
@@ -4265,16 +4292,12 @@ def refresh_t60_starting_xi_gates(db_path: Path) -> list[dict[str, Any]]:
             pri = _soccer_odds(summary)
             cur_close = (close_h if r["side"] == "H" else close_a) or (pri["odds_home"] if r["side"] == "H" else pri["odds_away"]) or cur_close
             clv_pct = (logged_best / float(cur_close)) - 1.0 if float(cur_close) > 1.0 else clv_pct
-        is_uefa_away_rlm = (
-            is_ml_side
-            and lg_l.startswith(("uefa.", "fifa."))
-            and str(r["side"] or "").upper() == "A"
-            and clv_pct <= -0.04
-        )
-        is_rlm_veto = (
-            is_ml_side
-            and (clv_pct <= -0.06 or (logged_best <= 1.30 and clv_pct <= -0.05) or is_uefa_away_rlm)
-        )
+        start = datetime.fromisoformat(r["kickoff"].replace("Z", "+00:00"))
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) >= start:
+            continue
+        is_rlm_veto = _soccer_drift_veto(lg_l, str(r["side"]).upper(), logged_best, clv_pct)
         if gate.get("vetoed") or is_rlm_veto:
             v_status = "VETOED_ADVERSE_RLM_DRIFT" if (is_rlm_veto and not gate.get("vetoed")) else gate["status"]
             c_del = _open_db(db_path)
@@ -4314,10 +4337,10 @@ def refresh_t60_starting_xi_gates(db_path: Path) -> list[dict[str, Any]]:
             veto_keys = {(v["league"], str(v["event_id"])): v["status"] for v in vetoed_alerts}
             for p in rec.get("qualifying_picks") or []:
                 pk = (p.get("league"), str(p.get("event_id")))
-                if pk in confirmed_updates:
+                if pk in veto_keys:
+                    p["action"] = veto_keys[pk] if veto_keys[pk] == "VETOED_ADVERSE_RLM_DRIFT" else "VETOED_BY_DEPLETED_XI"
+                elif pk in confirmed_updates:
                     p["starting_xi_gate"] = confirmed_updates[pk]
-                elif pk in veto_keys:
-                    p["action"] = "VETOED_BY_DEPLETED_XI"
             _tmp_rec = rec_path.with_suffix(".json.tmp")
             _tmp_rec.write_text(json.dumps(rec, indent=2), encoding="utf-8")
             _tmp_rec.replace(rec_path)

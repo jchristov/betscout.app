@@ -585,7 +585,12 @@ An end-to-end audit across **`66,476` finished matches**, **`293` settled live p
 
 17. **Dec 21 Data Reconciliation & NBA Contrarian Steam-Fade Over Removal (`sport_models.py`)**:
     - Reconciled weekend Dec 19–21 production data (`68,268` matches, **`533` settled bets `+88.14u`** after correcting `ncaaw 401927085`, **`357` settled combos `+31.90u`**; weekend singles `18W–5L` `+2.54u`, combos `5W–4L` `+0.85u`, `2H_OVER_0_5` now `2W–0L`).
-    - Audited `Miami Heat 119–107 Sacramento Kings` (`OVER_POINTS_232.5`) by backtesting both branches of `evaluate_nba_secondary_markets` separately: Rule 1 (`232.5 <= lt <= 239.5 & lt - exp >= 5.0 & fg_diff > 0`) remains strongly profitable (**`68.4%` WR / `+30.8%` ROI** overall; **`64.3%` WR / `+22.9%` ROI** post-Oct 2026, `n = 28`), whereas Rule 2 (`open_line - lt >= 2.0` contrarian steam-fade) collapsed post-Oct 2026 to **`45.0%` WR / `-14.0%` ROI (`-11.23u`, `n = 80`)**. Retired Rule 2 while preserving Rule 1; confirmed `Capitals 2–5 Blues` (`+4.58%` CLV) and `Giants 21–13 Browns` (1-point miss on `+7.5`) were normal variance.
+    - Retired the NBA contrarian Over branch after a historical replay (−11.23u on 80 games from October). The high-line branch was retained (+6.43u on 28 games in that period). The replay omitted the live rest gate; these are exploratory results.
+
+18. **Dec 29 reconciliation and late soccer price checks**
+    - Compared settled IDs against Dec 23: 68,483 matches, 548 settled singles (+89.68u), 363 settled doubles (+31.16u). New singles: 11–3 (+1.342u best, +0.912u primary); doubles: 3–3 (−0.74u). No previously settled P&L changed.
+    - Arsenal and Atlanta featured in all three losing doubles, one shared. Liverpool was logged 4m56s before kickoff and finished at 1.606 vs 1.50 (−6.6%). The old refresh stopped at T−10. Apply the existing soccer drift thresholds at scan time inside 90 minutes and refresh until kickoff. A secondary confirmation must not override a primary veto. The final price need not have been available at entry; no retrospective profit uplift is assumed.
+    - Four previously notified singles and one pending double disappeared between snapshots. At prior prices they would net −0.792u and +0.68u respectively. Withdrawal reasons are unavailable; these are excluded from recorded returns.
 
 
 

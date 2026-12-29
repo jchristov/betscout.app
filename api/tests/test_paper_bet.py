@@ -14,6 +14,37 @@ from betscout.paper_bet import (
 )
 
 
+def test_late_soccer_drift_veto(tmp_path):
+    import json
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import patch
+    from betscout.paper_bet import refresh_t60_starting_xi_gates
+
+    db = tmp_path / 'late.db'
+    now = datetime.now(timezone.utc)
+    with sqlite3.connect(db) as conn:
+        conn.executescript(PAPER_SCHEMA)
+    for eid, minutes, side in [('late', 5, 'A'), ('late::DC_X2', 5, 'DC_X2'), ('started', -1, 'A')]:
+        _upsert_paper_bet(db, {
+            'league': 'eng.1', 'event_id': eid, 'home': 'Hull', 'away': 'Liverpool',
+            'kickoff': (now + timedelta(minutes=minutes)).isoformat(timespec='minutes'),
+            'side': side, 'tier': 'top_15pct', 'score': 0.3, 'p_mkt': 0.6,
+            'open_odds': 1.5, 'best_odds': 1.5, 'primary_odds': 1.5, 'close_odds': 1.5,
+            'synthetic_dc_odds': None, 'factors_tanh_z': {},
+        }, (now - timedelta(hours=1)).isoformat())
+    rec = tmp_path / 'recommendations.json'
+    rec.write_text(json.dumps({'qualifying_picks': [{'league': 'eng.1', 'event_id': 'late', 'action': 'PAPER_BET'}]}))
+    with patch('betscout.paper_bet._build_team_player_attack_history', return_value={}), \
+         patch('betscout.paper_bet._fetch_live_json', return_value={'rosters': []}), \
+         patch('betscout.paper_bet._extract_soccer_details', return_value=[None] * 9 + [1.606]), \
+         patch('betscout.paper_bet._soccer_odds', return_value={}):
+        alerts = refresh_t60_starting_xi_gates(db)
+    assert [a['event_id'] for a in alerts] == ['late']
+    assert json.loads(rec.read_text())['qualifying_picks'][0]['action'] == 'VETOED_ADVERSE_RLM_DRIFT'
+    with sqlite3.connect(db) as conn:
+        assert conn.execute('SELECT event_id FROM paper_bets').fetchall() == [('started',)]
+
+
 def test_us_sport_structured_injuries_gate():
     summary_healthy = {
         "injuries": [
