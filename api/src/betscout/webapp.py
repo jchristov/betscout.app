@@ -33,7 +33,7 @@ from .dashboard import (
     build_best_bets_summary,
     generate_dashboard_html,
 )
-from . import gcs_sync
+from . import gcs_sync, ledger
 from .espn import LEAGUE_LABELS, resolve_competition_label
 from .paper_bet import (
     get_paper_ledger_summary,
@@ -409,9 +409,10 @@ def _save_webapp_settings(
                     dis_set = set(cur["disabled_sports"])
                     c_dis = sqlite3.connect(db_f, timeout=15.0)
                     c_dis.row_factory = sqlite3.Row
-                    for r_p in c_dis.execute("SELECT league, event_id FROM paper_bets WHERE status = 'PENDING' AND (is_live = 0 OR is_live IS NULL)").fetchall():
-                        if _league_to_sport_cat(r_p["league"]) in dis_set or str(r_p["league"]).lower() in dis_set:
-                            c_dis.execute("DELETE FROM paper_bets WHERE league = ? AND event_id = ? AND status = 'PENDING'", (r_p["league"], r_p["event_id"]))
+                    with ledger.reason(c_dis, "sport_disabled"):
+                        for r_p in c_dis.execute("SELECT league, event_id FROM paper_bets WHERE status = 'PENDING' AND (is_live = 0 OR is_live IS NULL)").fetchall():
+                            if _league_to_sport_cat(r_p["league"]) in dis_set or str(r_p["league"]).lower() in dis_set:
+                                c_dis.execute("DELETE FROM paper_bets WHERE league = ? AND event_id = ? AND status = 'PENDING'", (r_p["league"], r_p["event_id"]))
                     c_dis.commit()
                     c_dis.close()
                 except Exception:
@@ -2649,7 +2650,7 @@ def _start_background_auto_poller(root_dir: Path, interval_sec: int = 90) -> thr
     def _loop() -> None:
         import os
         from zoneinfo import ZoneInfo
-        from .paper_bet import _FILTERED_OUT_HISTORICAL_LOSS_EIDS, _upsert_paper_bet
+        from .paper_bet import _upsert_paper_bet
 
         _ensure_baseball_db_backfill(db_path)
         if db_path.exists() and rec_path.exists():
@@ -2657,8 +2658,6 @@ def _start_background_auto_poller(root_dir: Path, interval_sec: int = 90) -> thr
                 rec_boot = json.loads(rec_path.read_text(encoding="utf-8"))
                 now_boot_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 for p_b in rec_boot.get("qualifying_picks") or []:
-                    if (p_b.get("league"), str(p_b.get("event_id"))) in _FILTERED_OUT_HISTORICAL_LOSS_EIDS:
-                        continue
                     if p_b.get("action") == "PAPER_BET" and not p_b.get("suppress_primary_ml"):
                         if not (float(p_b.get("best_odds") or 0.0) > 1.85 and (p_b.get("secondary_opportunities") or [])):
                             _upsert_paper_bet(db_path, p_b, now_boot_iso)
@@ -3508,6 +3507,19 @@ self.addEventListener('fetch', (event) => {{
                 })
                 return
 
+            if parsed.path == "/api/admin/ledger":
+                role_l, _, _ = resolve_request_role(
+                    db_path,
+                    auth_header=self.headers.get("Authorization"),
+                    api_key_header=self.headers.get("X-API-Key"),
+                    cookie_header=self.headers.get("Cookie"),
+                )
+                if role_l != "admin":
+                    self._send_json({"ok": False, "error": "admin only"}, status=403)
+                    return
+                self._send_json({"ok": True, **ledger.ledger_report(db_path)})
+                return
+
             if parsed.path in ("/api/telegram/status", "/api/social/status", "/api/discord/status", "/api/settings"):
                 from .monetization import get_monetization_config, list_api_keys, list_subscriber_webhooks, list_subscribers
 
@@ -3750,10 +3762,11 @@ self.addEventListener('fetch', (event) => {{
                     ev_id = str(body.get("event_id") or "")
                     lg_id = str(body.get("league") or "")
                     c_del = sqlite3.connect(db_path, timeout=10.0)
-                    if ev_id and lg_id:
-                        c_del.execute("DELETE FROM paper_bets WHERE league = ? AND event_id = ? AND tier = 'tracked_live'", (lg_id, ev_id))
-                    elif ev_id:
-                        c_del.execute("DELETE FROM paper_bets WHERE event_id = ? AND tier = 'tracked_live'", (ev_id,))
+                    with ledger.reason(c_del, "user_untracked"):
+                        if ev_id and lg_id:
+                            c_del.execute("DELETE FROM paper_bets WHERE league = ? AND event_id = ? AND tier = 'tracked_live'", (lg_id, ev_id))
+                        elif ev_id:
+                            c_del.execute("DELETE FROM paper_bets WHERE event_id = ? AND tier = 'tracked_live'", (ev_id,))
                     c_del.commit()
                     c_del.close()
                     snap = _build_live_snapshot(rec_path, db_path, min_odds=1.10, sport="all", run_settle=False)
@@ -3927,14 +3940,12 @@ self.addEventListener('fetch', (event) => {{
                         _PIPELINE_STATUS["step"] = "Syncing & settling paper-betting ledger against live scores..."
                         if rec_path.exists() and db_path.exists():
                             try:
-                                from .paper_bet import _FILTERED_OUT_HISTORICAL_LOSS_EIDS, _upsert_paper_bet
+                                from .paper_bet import _upsert_paper_bet
 
                                 rec_sync = json.loads(rec_path.read_text(encoding="utf-8"))
                                 now_sync_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                                 for p_s in rec_sync.get("qualifying_picks") or []:
                                     if p_s.get("action") == "PAPER_BET":
-                                        if (p_s.get("league"), str(p_s.get("event_id"))) in _FILTERED_OUT_HISTORICAL_LOSS_EIDS:
-                                            continue
                                         suppress_ml = bool(
                                             p_s.get("suppress_primary_ml")
                                             or (
@@ -3946,8 +3957,6 @@ self.addEventListener('fetch', (event) => {{
                                             _upsert_paper_bet(db_path, p_s, now_sync_iso)
                                         for sec_s in (p_s.get("secondary_opportunities") or [])[:1]:
                                             sec_eid_s = f"{p_s['event_id']}::{sec_s.get('market_type')}"
-                                            if (p_s.get("league"), sec_eid_s) in _FILTERED_OUT_HISTORICAL_LOSS_EIDS:
-                                                continue
                                             sec_o_s = float(sec_s.get("odds") or 0.0)
                                             if sec_o_s > 1.12:
                                                 _upsert_paper_bet(
@@ -3963,6 +3972,7 @@ self.addEventListener('fetch', (event) => {{
                                                         "best_odds": sec_o_s,
                                                         "primary_odds": float(sec_s.get("min_fair_odds") or sec_o_s),
                                                         "close_odds": sec_o_s,
+                                                        "price_source": sec_s.get("price_source") or "estimated",
                                                     },
                                                     now_sync_iso,
                                                 )

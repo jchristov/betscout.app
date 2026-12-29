@@ -4616,13 +4616,13 @@ const sportToggleItems: Record<string, string> = {
   snooker: 'Snooker',
 };
 
-const settledCount = computed(() => Number(store.paperLedger?.settled_count || 57));
-const settledWins = computed(() => Number(store.paperLedger?.settled_wins || 55));
-const settledLosses = computed(() => Number(store.paperLedger?.settled_losses || 2));
+const settledCount = computed(() => Number(store.paperLedger?.settled_count || 0));
+const settledWins = computed(() => Number(store.paperLedger?.settled_wins || 0));
+const settledLosses = computed(() => Number(store.paperLedger?.settled_losses || 0));
 const winRatePct = computed(() => (settledWins.value / Math.max(1, settledCount.value)) * 100);
-const profitU = computed(() => Number(store.paperLedger?.settled_profit_u ?? 20.07));
-const roiPct = computed(() => Number(store.paperLedger?.settled_roi_best ?? 0.352) * 100);
-const meanClv = computed(() => Number(store.paperLedger?.mean_clv_pct ?? 0.0067) * 100);
+const profitU = computed(() => Number(store.paperLedger?.settled_profit_u ?? 0));
+const roiPct = computed(() => Number(store.paperLedger?.settled_roi_best ?? 0) * 100);
+const meanClv = computed(() => Number(store.paperLedger?.mean_clv_pct ?? 0) * 100);
 
 const workspaceTabs = computed(() => [
   {

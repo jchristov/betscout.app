@@ -273,6 +273,7 @@ describe('Vue 3 Views (LandingView & DashboardView)', () => {
     });
     const store = useBetscoutStore();
     store.bestBets = [makeMockBet()];
+    store.paperLedger = { settled_count: 57, settled_wins: 55, settled_losses: 2, settled_profit_u: 20.07, settled_roi_best: 0.352 };
 
     const wrapper = mount(LandingView, {
       global: { plugins: [router] },

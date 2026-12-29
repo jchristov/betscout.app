@@ -871,6 +871,14 @@ def evaluate_european_sport_gate(
     return True, round(p_model, 4), ev_pct
 
 
+def _quoted(odds: float, quote: Any) -> str:
+    """'bookmaker' only when the offered price is the real quote; otherwise it came from a model formula."""
+    try:
+        return "bookmaker" if quote and abs(float(quote) - float(odds)) < 0.006 else "estimated"
+    except (TypeError, ValueError):
+        return "estimated"
+
+
 def evaluate_soccer_secondary_markets(
     home: str,
     away: str,
@@ -1029,6 +1037,7 @@ def evaluate_soccer_secondary_markets(
             "win_prob": p_dc,
             "min_fair_odds": round(1.0 / max(p_dc, 0.05), 2),
             "odds": dc_odds,
+            "price_source": "bookmaker" if _quoted(dc_odds, sr_dc) == "bookmaker" else "derived",
             "ev_pct": ev_dc,
             "rationale": f"90.5% OOS Hit Rate · Protects {pick_team} against a stalemate draw",
         })
@@ -1056,6 +1065,7 @@ def evaluate_soccer_secondary_markets(
             "win_prob": p_dnb_cond,
             "min_fair_odds": round(1.0 / max(p_dnb_cond, 0.05), 2),
             "odds": dnb_odds,
+            "price_source": "bookmaker" if _quoted(dnb_odds, sr_dnb) == "bookmaker" else "derived",
             "ev_pct": ev_dnb,
             "rationale": "83.7% WR · Refund on draw",
         })
@@ -1177,6 +1187,7 @@ def evaluate_soccer_secondary_markets(
                 "win_prob": p_o25,
                 "min_fair_odds": round(1.0 / max(p_o25, 0.05), 2),
                 "odds": o25_odds,
+                "price_source": _quoted(o25_odds, raw_ov),
                 "ev_pct": ev_o25,
                 "rationale": f"88.9% WR · λ+μ={lam_tot:.2f}g · SoT {sot_z:+.2f}z",
             })
@@ -1228,6 +1239,7 @@ def evaluate_soccer_secondary_markets(
                 "win_prob": p_u25,
                 "min_fair_odds": round(1.0 / max(p_u25, 0.05), 2),
                 "odds": u25_odds,
+                "price_source": _quoted(u25_odds, raw_un),
                 "ev_pct": ev_u25,
                 "rationale": f"68.8% WR · GK Save {fav_save_pct*100:.0f}% · Opp {dog_gf_avg:.2f} GF",
             })
@@ -1267,6 +1279,7 @@ def evaluate_soccer_secondary_markets(
                 "win_prob": p_btts_y,
                 "min_fair_odds": round(1.0 / p_btts_y, 2),
                 "odds": o_btts_y,
+                "price_source": _quoted(o_btts_y, sr_m.get("btts_yes")),
                 "ev_pct": ev_btts_y,
                 "rationale": f"67.3% WR · λ={lam_h:.2f} · μ={mu_a:.2f}",
             })
@@ -1301,6 +1314,7 @@ def evaluate_soccer_secondary_markets(
                 "win_prob": p_btts_n,
                 "min_fair_odds": round(1.0 / p_btts_n, 2),
                 "odds": o_btts_n,
+                "price_source": _quoted(o_btts_n, sr_m.get("btts_no")),
                 "ev_pct": ev_btts_n,
                 "rationale": f"Clean-Sheet Edge · {fav_ga_avg:.2f} GA vs {dog_gf_avg:.2f} GF",
             })
@@ -1650,6 +1664,7 @@ def evaluate_tennis_secondary_markets(
                     "win_prob": p_u215,
                     "min_fair_odds": round(1.0 / p_u215, 2),
                     "odds": u_odds,
+                    "price_source": _quoted(u_odds, tm.get("book_odds")),
                     "ev_pct": ev_u,
                     "rationale": f"62.5% WR · Exp {tm.get('expected_games', 20.4)} games",
                 })
@@ -1876,6 +1891,7 @@ def evaluate_nhl_totals_market(
                     "win_prob": p_under,
                     "min_fair_odds": round(1.0 / p_under, 2),
                     "odds": o_un,
+                    "price_source": _quoted(o_un, odds_under),
                     "ev_pct": ev_un,
                     "rationale": f"63.4% WR · Exp {exp_total_goals:.1f}g · {combined_shots:.1f} SOG{sh_tag}",
                 })
@@ -1899,6 +1915,7 @@ def evaluate_nhl_totals_market(
                     "win_prob": p_over,
                     "min_fair_odds": round(1.0 / p_over, 2),
                     "odds": o_ov,
+                    "price_source": _quoted(o_ov, odds_over),
                     "ev_pct": ev_ov,
                     "rationale": f"62.5% WR · Exp {exp_total_goals:.1f}g · {combined_shots:.0f} SOG",
                 })
@@ -1971,6 +1988,7 @@ def evaluate_nba_secondary_markets(
                 "win_prob": p_ov,
                 "min_fair_odds": round(1.0 / p_ov, 2),
                 "odds": o_ov,
+                "price_source": _quoted(o_ov, odds_over),
                 "ev_pct": ev_ov,
                 "rationale": f"64.3% WR · Line {lt} vs Exp {exp_total_pts:.1f}",
             })
@@ -2122,6 +2140,7 @@ def evaluate_nfl_secondary_markets(
                 "win_prob": p_ov,
                 "min_fair_odds": round(1.0 / p_ov, 2),
                 "odds": o_ov,
+                "price_source": _quoted(o_ov, odds_over),
                 "ev_pct": ev_ov,
                 "rationale": f"62.5% WR · {comb_yards_for:.0f} Yds/Gm · {comb_ypp_for:.1f} YPP",
             })
@@ -2142,6 +2161,7 @@ def evaluate_nfl_secondary_markets(
                 "win_prob": p_un,
                 "min_fair_odds": round(1.0 / p_un, 2),
                 "odds": o_un,
+                "price_source": _quoted(o_un, odds_under),
                 "ev_pct": ev_un,
                 "rationale": f"59.3% WR · {comb_ga_avg:.1f} PA/Gm",
             })
@@ -2239,6 +2259,7 @@ def evaluate_mlb_secondary_markets(
                 "win_prob": p_ov,
                 "min_fair_odds": round(1.0 / p_ov, 2),
                 "odds": o_ov,
+                "price_source": _quoted(o_ov, odds_over),
                 "ev_pct": ev_ov,
                 "rationale": f"Exp {exp_total_runs:.1f} runs · {ch:.1f} hits/gm",
             })
@@ -2255,6 +2276,7 @@ def evaluate_mlb_secondary_markets(
                 "win_prob": p_un,
                 "min_fair_odds": round(1.0 / p_un, 2),
                 "odds": o_un,
+                "price_source": _quoted(o_un, odds_under),
                 "ev_pct": ev_un,
                 "rationale": f"Exp {exp_total_runs:.1f} runs vs {lt} line",
             })
@@ -2314,6 +2336,7 @@ def evaluate_european_secondary_markets(
                     "win_prob": p_dc,
                     "min_fair_odds": round(1.0 / p_dc, 2),
                     "odds": o_dc,
+                    "price_source": _quoted(o_dc, sr_dc),
                     "ev_pct": ev_dc,
                     "rationale": f"93.8% OOS Hit Rate · Eliminates 60-minute Handball draw risk (+{form_diff_fav*100:.0f}% Form Edge)",
                 })
@@ -2333,6 +2356,7 @@ def evaluate_european_secondary_markets(
                     "win_prob": p_ov,
                     "min_fair_odds": round(1.0 / p_ov, 2),
                     "odds": o_ov,
+                    "price_source": _quoted(o_ov, pm.get("odds_over")),
                     "ev_pct": ev_ov,
                     "rationale": f"High-tempo Handball transition profile (+{form_diff_fav*100:.0f}% form dominance)",
                 })

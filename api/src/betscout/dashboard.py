@@ -262,6 +262,16 @@ def _tier_tooltip(tier_str: str) -> str:
     return f"Model Conviction Tier / Market: {raw}"
 
 
+def _is_quoted(opp: dict[str, Any]) -> bool:
+    return str(opp.get("price_source") or "estimated") != "estimated"
+
+
+def _secondary_odds_display(sec: dict[str, Any], odds: float, fair: float, ev_pct: float) -> str:
+    if _is_quoted(sec):
+        return f"{odds:.2f} (Fair {fair:.2f}, EV {ev_pct:+.1f}%)"
+    return f"≥ {fair * 1.03:.2f} (Fair {fair:.2f}, price unverified)"
+
+
 def build_best_bets_summary(
     rec: dict[str, Any],
     min_odds: float = 1.10,
@@ -596,14 +606,14 @@ def build_best_bets_summary(
                 "xi_status": xi_status,
                 "xi_badge": xi_badge,
                 "xi_tooltip": xi_tooltip,
-                "is_mispriced": bool(sec_ev >= 2.0 and sec_edge_pp >= 2.0),
+                "is_mispriced": _is_quoted(sec) and bool(sec_ev >= 2.0 and sec_edge_pp >= 2.0),
                 "mispricing_drivers": str(sec.get("rationale") or driver_str),
                 "min_fair_odds": sec_fair,
                 "exact_score_pick": esc_str,
                 "score_cluster_items": score_cluster_items,
                 "odds": round(sec_odds, 3),
                 "clv_pct": 0.0,
-                "odds_display": f"{sec_odds:.2f} (Fair {sec_fair:.2f}, EV {sec_ev:+.1f}%)",
+                "odds_display": _secondary_odds_display(sec, sec_odds, sec_fair, sec_ev),
             })
 
     for tp in raw_tennis_picks:
@@ -737,14 +747,14 @@ def build_best_bets_summary(
                 "edge_pp": sec_edge_pp,
                 "ev_pct": round(sec_ev, 2),
                 "edge_score": _compute_edge_score(sec_prob, sec_ev, sec_edge_pp, str(sec.get("tier") or "set_shield")),
-                "is_mispriced": bool(sec_ev >= 2.0 and sec_edge_pp >= 2.0),
+                "is_mispriced": _is_quoted(sec) and bool(sec_ev >= 2.0 and sec_edge_pp >= 2.0),
                 "mispricing_drivers": str(sec.get("rationale") or t_driver_str),
                 "min_fair_odds": sec_fair,
                 "exact_score_pick": set_str,
                 "score_cluster_items": t_score_cluster_items,
                 "odds": round(sec_odds, 3),
                 "clv_pct": 0.0,
-                "odds_display": f"{sec_odds:.2f} (Fair {sec_fair:.2f}, EV {sec_ev:+.1f}%)",
+                "odds_display": _secondary_odds_display(sec, sec_odds, sec_fair, sec_ev),
             })
 
     for op in raw_other_picks:
@@ -842,13 +852,13 @@ def build_best_bets_summary(
                 "edge_pp": sec_edge_pp,
                 "ev_pct": round(sec_ev, 2),
                 "edge_score": _compute_edge_score(sec_prob, sec_ev, sec_edge_pp, str(sec.get("tier") or "totals_over")),
-                "is_mispriced": bool(sec_ev >= 2.0 and sec_edge_pp >= 2.0),
+                "is_mispriced": _is_quoted(sec) and bool(sec_ev >= 2.0 and sec_edge_pp >= 2.0),
                 "mispricing_drivers": str(sec.get("rationale") or "High-Volume Totals Edge"),
                 "min_fair_odds": sec_fair,
                 "exact_score_pick": "—",
                 "odds": round(sec_odds, 3),
                 "clv_pct": 0.0,
-                "odds_display": f"{sec_odds:.2f} (Fair {sec_fair:.2f}, EV {sec_ev:+.1f}%)",
+                "odds_display": _secondary_odds_display(sec, sec_odds, sec_fair, sec_ev),
             })
 
     best_bets.sort(key=lambda b: (b["date"], b["sport_league"]))

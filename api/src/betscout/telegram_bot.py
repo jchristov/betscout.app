@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import load_dotenv
+from . import ledger, load_dotenv
 from .dashboard import DEFAULT_LOCAL_TZ, _format_local_time, _league_to_sport_cat, build_best_bets_summary
 from .espn import LEAGUE_LABELS
 from .paper_bet import (
@@ -46,6 +46,17 @@ SPORT_EMOJIS: dict[str, str] = {
     "snooker": "🎱",
     "mma": "🥊",
 }
+
+
+def _is_estimated(r: dict[str, Any]) -> bool:
+    source = r.get("price_source") or ledger.default_price_source(str(r.get("event_id") or ""), str(r.get("tier") or ""))
+    return source == "estimated"
+
+
+def _price_text(r: dict[str, Any], odds: float, fair: float) -> str:
+    if _is_estimated(r):
+        return f"— bet only at **{fair * 1.03:.2f}**+ (bookmaker price not verified)"
+    return f"@ **{odds:.2f}**"
 
 
 def html_to_discord_markdown(text: str) -> str:
@@ -921,6 +932,8 @@ def notify_new_picks_to_discord(
         def _row_win_prob(r: dict[str, Any]) -> float:
             lg_l = str(r.get("league") or "").lower()
             comp_v = float(r.get("composite_score") or 0.0)
+            if _is_estimated(r) and 0.0 < comp_v < 1.0:
+                return comp_v
             if lg_l in ("atp", "wta", "nba", "wnba", "nhl", "nfl", "mlb", "table_tennis", "handball", "darts", "curling") and 0.45 <= comp_v <= 0.99:
                 return comp_v
             return min(max(float(r.get("p_mkt") or 0.62) + 0.04, 0.52), 0.92)
@@ -937,14 +950,14 @@ def notify_new_picks_to_discord(
             esc_str = f" · 🎲 Score Target: **{r['exact_score_pred']}**" if r.get("exact_score_pred") else ""
             return (
                 f"• {sp_emoji} **{r['home']} vs {r['away']}** (*{comp_lbl}* · 🕒 `{ko_loc}`)\n"
-                f"  👉 Pick: **{pick_lbl}** @ **{odds_v:.2f}** "
+                f"  👉 Pick: **{pick_lbl}** {_price_text(r, odds_v, fair_o)} "
                 f"(Win Prob `{wp_v*100:.1f}%`, Min Fair `{fair_o:.2f}`, Tier `{r.get('tier') or 'high_conf'}`){esc_str}"
             )
 
         def _build_card_payload(r: dict[str, Any]) -> dict[str, Any]:
             wp_v = _row_win_prob(r)
             fair_o = 1.0 / max(wp_v, 0.05)
-            odds_v = float(r.get("logged_best_odds") or 1.25)
+            odds_v = fair_o * 1.03 if _is_estimated(r) else float(r.get("logged_best_odds") or 1.25)
             pick_lbl = format_paper_bet_pick_label(r["home"], r["away"], r["side"])
             return {
                 "sport_cat": _league_to_sport_cat(r["league"]),
@@ -958,7 +971,7 @@ def notify_new_picks_to_discord(
                 "win_prob": wp_v,
                 "win_prob_str": f"{wp_v * 100:.1f}%",
                 "odds": odds_v,
-                "odds_display": f"{odds_v:.2f} (Fair {fair_o:.2f})",
+                "odds_display": f"Min {odds_v:.2f} (unverified)" if _is_estimated(r) else f"{odds_v:.2f} (Fair {fair_o:.2f})",
                 "fair_str": f"@ {fair_o:.2f}",
                 "exact_score_pick": r.get("exact_score_pred") or "Moneyline Edge",
             }
@@ -1188,6 +1201,8 @@ def notify_t60_reminders_to_discord(
         def _row_win_prob(r: dict[str, Any]) -> float:
             lg_l = str(r.get("league") or "").lower()
             comp_v = float(r.get("composite_score") or 0.0)
+            if _is_estimated(r) and 0.0 < comp_v < 1.0:
+                return comp_v
             if lg_l in ("atp", "wta", "nba", "wnba", "nhl", "nfl", "mlb", "table_tennis", "handball", "darts", "curling") and 0.45 <= comp_v <= 0.99:
                 return comp_v
             return min(max(float(r.get("p_mkt") or 0.62) + 0.04, 0.52), 0.92)
@@ -1210,11 +1225,11 @@ def notify_t60_reminders_to_discord(
             fair_o = 1.0 / max(wp_v, 0.05)
             odds_v = float(r.get("latest_close_odds") or r.get("logged_best_odds") or 1.25)
             clv_v = float(r.get("clv_pct") or 0.0) * 100.0
-            clv_tag = f" · 📈 CLV `{clv_v:+.1f}%`" if abs(clv_v) >= 0.5 else ""
+            clv_tag = f" · 📈 CLV `{clv_v:+.1f}%`" if abs(clv_v) >= 0.5 and not _is_estimated(r) else ""
             esc_str = f" · 🎲 Target: **{r['exact_score_pred']}**" if r.get("exact_score_pred") else ""
             return (
                 f"• ⏳ **T-{mins_left}m** | {sp_emoji} **{r['home']} vs {r['away']}** (*{comp_lbl}* · 🕒 `{ko_loc}`)\n"
-                f"  👉 Pick: **{pick_lbl}** @ **{odds_v:.2f}** "
+                f"  👉 Pick: **{pick_lbl}** {_price_text(r, odds_v, fair_o)} "
                 f"(Win Prob `{wp_v*100:.1f}%`, Fair `{fair_o:.2f}`, Tier `{r.get('tier') or 'high_conf'}`){clv_tag}{esc_str}"
             )
 
@@ -1381,8 +1396,10 @@ def send_free_teaser_to_discord(
                     if lg_l in ("atp", "wta", "nba", "wnba", "nhl", "nfl", "mlb", "table_tennis", "handball", "darts", "curling") and 0.45 <= comp_v <= 0.99
                     else min(max(float(r.get("p_mkt") or 0.62) + 0.04, 0.52), 0.92)
                 )
-                odds_v = float(r.get("logged_best_odds") or 1.25)
+                if _is_estimated(r) and 0.0 < comp_v < 1.0:
+                    wp_v = comp_v
                 fair_o = round(1.0 / max(wp_v, 0.05), 2)
+                odds_v = round(fair_o * 1.03, 2) if _is_estimated(r) else float(r.get("logged_best_odds") or 1.25)
                 pick_lbl = format_paper_bet_pick_label(r["home"], r["away"], r["side"])
                 all_bets.append({
                     "sport_cat": _league_to_sport_cat(r["league"]),
@@ -1395,7 +1412,7 @@ def send_free_teaser_to_discord(
                     "tier": r.get("tier") or "HIGH-CONF",
                     "win_prob": wp_v,
                     "odds": odds_v,
-                    "odds_display": f"{odds_v:.2f} (Fair {fair_o:.2f})",
+                    "odds_display": f"Min {odds_v:.2f} (unverified)" if _is_estimated(r) else f"{odds_v:.2f} (Fair {fair_o:.2f})",
                     "min_fair_odds": fair_o,
                     "exact_score_pick": r.get("exact_score_pred") or "Moneyline Edge",
                 })

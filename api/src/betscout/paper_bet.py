@@ -19,6 +19,7 @@ import numpy as np
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
+from . import ledger
 from .elo import Elo
 from .enrich import _extract_soccer_details, _extract_two_way_details, infer_surface
 from .espn import BASE, LEAGUE_LABELS, OTHER_LEAGUES, SOCCER_LEAGUES, TENNIS_LEAGUES, League
@@ -1340,6 +1341,7 @@ def settle_pending_paper_bets(db_path: Path) -> int:
     ):
         if col_name not in cols:
             conn.execute(f"ALTER TABLE paper_bets ADD COLUMN {col_name} {col_type}")
+    ledger.ensure_ledger(conn)
     conn.commit()
 
     to_check = conn.execute(
@@ -1527,10 +1529,11 @@ def settle_pending_paper_bets(db_path: Path) -> int:
                                 p1_n, p2_n = _team_name(p1_m).strip(), _team_name(p2_m).strip()
                                 if was_pending and p1_n and p2_n and "TBD" not in (p1_n, p2_n):
                                     if {p1_n, p2_n} != {row["home"], row["away"]}:
-                                        conn.execute(
-                                            "DELETE FROM paper_bets WHERE league = ? AND event_id = ? AND status = 'PENDING'",
-                                            (lg, raw_eid),
-                                        )
+                                        with ledger.reason(conn, "opponent_redrawn"):
+                                            conn.execute(
+                                                "DELETE FROM paper_bets WHERE league = ? AND event_id = ? AND status = 'PENDING'",
+                                                (lg, raw_eid),
+                                            )
                                         continue
                                 if sr_found:
                                     # Sportradar already resolved state/score/kickoff; only used ESPN above for player/country logos
@@ -2587,6 +2590,7 @@ def build_recommended_2leg_doubles(
                 "pick": f"{pick_team} ({p['side']})",
                 "prob": p_win,
                 "odds": odds,
+                "price_source": p.get("price_source") or "bookmaker",
                 "fav_win_pct": float(p_fav_rel.get("win_pct") or 0.0),
                 "fav_gap_pp": float(p_fav_rel.get("gap_pp") or 0.0),
                 "fav_record": str(p_fav_rel.get("record") or ""),
@@ -2611,6 +2615,7 @@ def build_recommended_2leg_doubles(
                 "pick": f"{pick_team} or Draw ({dc_lbl})",
                 "prob": round(p_dc, 4),
                 "odds": round(syn_dc, 2),
+                "price_source": "derived",
             })
 
         # 3. Goals Totals & 3-Score Dutch Cluster candidates from Exact Score Engine
@@ -2637,6 +2642,7 @@ def build_recommended_2leg_doubles(
                         "pick": f"Over 1.5 Goals (λ+μ={lam_tot:.2f})",
                         "prob": round(p_o15, 4),
                         "odds": fair_o15,
+                        "price_source": "estimated",
                     })
             elif p_u35 >= 0.72:
                 fair_u35 = round(1.02 / p_u35, 2)
@@ -2654,6 +2660,7 @@ def build_recommended_2leg_doubles(
                         "pick": f"Under 3.5 Goals (λ+μ={lam_tot:.2f})",
                         "prob": round(p_u35, 4),
                         "odds": fair_u35,
+                        "price_source": "estimated",
                     })
             c3_prob = float(esc.get("cluster_3_prob") or 0.0)
             c3_fair = float(esc.get("cluster_3_fair_odds") or 0.0)
@@ -2671,6 +2678,7 @@ def build_recommended_2leg_doubles(
                     "pick": f"{pick_team} Cluster [{esc.get('cluster_3_scores')}]",
                     "prob": round(c3_prob, 4),
                     "odds": round(c3_fair, 2),
+                    "price_source": "estimated",
                 })
 
     for tp in tennis_picks:
@@ -2698,6 +2706,7 @@ def build_recommended_2leg_doubles(
                 "pick": f"{tp['pick']} ML",
                 "prob": p_win,
                 "odds": round(odds, 2),
+                "price_source": "bookmaker" if tp.get("best_odds") else "estimated",
                 "fav_win_pct": float(tp_fav_rel.get("win_pct") or 0.0),
                 "fav_gap_pp": float(tp_fav_rel.get("gap_pp") or 0.0),
                 "fav_record": str(tp_fav_rel.get("record") or ""),
@@ -2723,6 +2732,7 @@ def build_recommended_2leg_doubles(
                     "pick": f"{tp['pick']} +1.5 Sets (Wins ≥1 Set)",
                     "prob": round(p_plus15, 4),
                     "odds": o_plus15,
+                    "price_source": "estimated",
                 })
             # 4. Straight Sets 2:0 / 0:2 candidate (strictly require dominant banker p_win >= 0.78 and ss_prob >= 0.58)
             ss_prob = float(sp_pred.get("straight_sets_prob") or 0.0)
@@ -2741,6 +2751,7 @@ def build_recommended_2leg_doubles(
                     "pick": f"{tp['pick']} {sp_pred['straight_sets_score']} Sets",
                     "prob": round(ss_prob, 4),
                     "odds": round(ss_fair, 2),
+                    "price_source": "estimated",
                 })
 
         # 3. Tennis Total Games O/U candidate (avoid Over Total Games on heavy >=74% favorites prone to 6-2, 6-2 blowouts)
@@ -2763,6 +2774,7 @@ def build_recommended_2leg_doubles(
                 "pick": f"{tm_rec_str} Games (Exp {tm_mkt.get('expected_games')})",
                 "prob": round(tm_prob, 4),
                 "odds": round(tm_odds, 2),
+                "price_source": "bookmaker" if tm_mkt.get("book_odds") else "estimated",
             })
 
     for op in other_sport_picks:
@@ -2785,6 +2797,7 @@ def build_recommended_2leg_doubles(
                 "pick": f"{op['pick']} ({op['side']})",
                 "prob": p_win,
                 "odds": round(odds, 2),
+                "price_source": op.get("price_source") or "bookmaker",
                 "fav_win_pct": float(op_fav_rel.get("win_pct") or 0.0),
                 "fav_gap_pp": float(op_fav_rel.get("gap_pp") or 0.0),
                 "fav_record": str(op_fav_rel.get("record") or ""),
@@ -2808,6 +2821,7 @@ def build_recommended_2leg_doubles(
                     "pick": str(sec_op.get("pick_name") or s_side),
                     "prob": round(s_prob, 4),
                     "odds": round(s_odds, 2),
+                    "price_source": sec_op.get("price_source") or "estimated",
                 })
             elif s_tier in ("totals_over", "totals_under") and 1.50 <= s_odds <= 2.15 and s_prob >= 0.58:
                 totals_candidates.append({
@@ -2823,6 +2837,7 @@ def build_recommended_2leg_doubles(
                     "pick": str(sec_op.get("pick_name") or s_side),
                     "prob": round(s_prob, 4),
                     "odds": round(s_odds, 2),
+                    "price_source": sec_op.get("price_source") or "estimated",
                 })
 
     doubles: list[dict[str, Any]] = []
@@ -3456,16 +3471,18 @@ def scan_upcoming_and_log_paper_bets(
                                             "best_odds": sec_o,
                                             "primary_odds": float(sec_opp.get("min_fair_odds") or sec_o),
                                             "close_odds": sec_o,
+                                            "price_source": sec_opp.get("price_source") or "estimated",
                                         },
                                         now_iso,
                                     )
                     else:
                         # Remove from active PENDING paper_bets ONLY if vetoed by T-60m depleted Starting XI or Squad Injury Gate before kickoff
                         c_del = _open_db(db_path)
-                        c_del.execute(
-                            "DELETE FROM paper_bets WHERE league = ? AND (event_id = ? OR event_id LIKE ?) AND status = 'PENDING'",
-                            (lg.key, eid, f"{eid}::%"),
-                        )
+                        with ledger.reason(c_del, str(best_candidate.get("action") or "xi_or_injury_veto")):
+                            c_del.execute(
+                                "DELETE FROM paper_bets WHERE league = ? AND (event_id = ? OR event_id LIKE ?) AND status = 'PENDING'",
+                                (lg.key, eid, f"{eid}::%"),
+                            )
                         c_del.commit()
                         c_del.close()
                 elif (
@@ -3525,6 +3542,7 @@ def scan_upcoming_and_log_paper_bets(
                                 "best_odds": float(fade_soc["odds"]),
                                 "primary_odds": float(fade_soc["min_fair_odds"]),
                                 "close_odds": float(fade_soc["odds"]),
+                                "price_source": fade_soc.get("price_source") or "estimated",
                             },
                             now_iso,
                         )
@@ -3581,6 +3599,7 @@ def scan_upcoming_and_log_paper_bets(
                     "exact_score_pred": t_esc_str,
                     "factors_tanh_z": tp.get("factors") or {},
                     "news_signal": {"backend": "tennis_surface_game_model"},
+                    "price_source": "bookmaker" if tp.get("best_odds") else "estimated",
                 },
                 now_iso,
             )
@@ -3611,6 +3630,7 @@ def scan_upcoming_and_log_paper_bets(
                             "exact_score_pred": t_esc_str,
                             "factors_tanh_z": tp.get("factors") or {},
                             "news_signal": {"backend": "tennis_secondary_market"},
+                            "price_source": sec_opp.get("price_source") or "estimated",
                         },
                         now_iso,
                     )
@@ -3652,10 +3672,11 @@ def scan_upcoming_and_log_paper_bets(
                     if sec_mkt.startswith(("OVER_", "UNDER_")) and sec_mkt.endswith(("_POINTS", "_GOALS", "_RUNS")):
                         dir_p, unit_p = sec_mkt.split("_", 1)[0], sec_mkt.rsplit("_", 1)[-1]
                         c_tot = _open_db(db_path)
-                        c_tot.execute(
-                            "DELETE FROM paper_bets WHERE league = ? AND event_id LIKE ? AND event_id != ? AND status = 'PENDING'",
-                            (op["league"].lower(), f"{op['event_id']}::{dir_p}_%_{unit_p}", sec_eid),
-                        )
+                        with ledger.reason(c_tot, "line_moved_replaced"):
+                            c_tot.execute(
+                                "DELETE FROM paper_bets WHERE league = ? AND event_id LIKE ? AND event_id != ? AND status = 'PENDING'",
+                                (op["league"].lower(), f"{op['event_id']}::{dir_p}_%_{unit_p}", sec_eid),
+                            )
                         c_tot.commit()
                         c_tot.close()
                     _upsert_paper_bet(
@@ -3681,6 +3702,7 @@ def scan_upcoming_and_log_paper_bets(
                             "synthetic_dc_odds": None,
                             "factors_tanh_z": {"p_model": sec_opp.get("win_prob"), "ev_pct": sec_opp.get("ev_pct")},
                             "news_signal": {"backend": "totals_secondary_market"},
+                            "price_source": sec_opp.get("price_source") or "estimated",
                         },
                         now_iso,
                     )
@@ -3712,6 +3734,7 @@ def scan_upcoming_and_log_paper_bets(
     other_max_iso = (base_dt + timedelta(days=min(days_ahead, 4) + 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     c_rev = _open_db(db_path)
     c_rev.row_factory = sqlite3.Row
+    ledger.set_reason(c_rev, "rescan_no_longer_qualifies")
     for r_pend in c_rev.execute(
         "SELECT league, event_id, kickoff, is_live, live_score, clv_pct FROM paper_bets WHERE status = 'PENDING'",
     ).fetchall():
@@ -3746,6 +3769,7 @@ def scan_upcoming_and_log_paper_bets(
                 drop_cb = True
         if drop_cb:
             c_rev.execute("DELETE FROM paper_combos WHERE combo_id = ? AND status = 'PENDING'", (r_cb["combo_id"],))
+    ledger.clear_reason(c_rev)
     c_rev.commit()
     c_rev.close()
 
@@ -3794,6 +3818,7 @@ def _upsert_paper_bet(db_path: Path, pick: dict[str, Any], now_iso: str) -> None
     ):
         if col_name not in cols:
             conn.execute(f"ALTER TABLE paper_bets ADD COLUMN {col_name} {col_type}")
+    ledger.ensure_ledger(conn)
 
     t_valid_int = 0 if (pick.get("time_valid") is False or str(pick.get("kickoff") or "").endswith("T04:00Z")) else 1
     esc_pred_str = pick.get("exact_score_pred")
@@ -3904,8 +3929,8 @@ def _upsert_paper_bet(db_path: Path, pick: dict[str, Any], now_iso: str) -> None
                 league, event_id, kickoff, time_valid, home, away, comp_logo, home_logo, away_logo,
                 side, tier, composite_score, p_mkt, open_odds, logged_best_odds, logged_primary_odds,
                 latest_close_odds, clv_pct, synthetic_dc_odds, exact_score_pred, factor_breakdown_json,
-                news_signal_json, logged_at, updated_at, status
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING')
+                news_signal_json, logged_at, updated_at, status, price_source, model_version
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?,?)
             """,
             (
                 pick["league"],
@@ -3932,6 +3957,8 @@ def _upsert_paper_bet(db_path: Path, pick: dict[str, Any], now_iso: str) -> None
                 json.dumps(pick.get("news_signal")),
                 now_iso,
                 now_iso,
+                pick.get("price_source") or ledger.default_price_source(pick["event_id"], pick["tier"]),
+                ledger.model_version(),
             ),
         )
     conn.commit()
@@ -4329,6 +4356,13 @@ def refresh_t60_starting_xi_gates(db_path: Path) -> list[dict[str, Any]]:
             c_upd.close()
             confirmed_updates[(lg, str(base_eid))] = gate
 
+    if vetoed_alerts:
+        c_ev = _open_db(db_path)
+        for v in vetoed_alerts:
+            ledger.record_event(c_ev, f"{v['league']}|{v['event_id']}", "VETOED", str(v["status"]), v)
+        c_ev.commit()
+        c_ev.close()
+
     # Sync updated starting_xi_gate status into recommendations.json if present
     rec_path = db_path.parent / "recommendations.json"
     if rec_path.exists() and (confirmed_updates or vetoed_alerts):
@@ -4497,6 +4531,7 @@ def _upsert_paper_combo(db_path: Path, combo: dict[str, Any], now_iso: str) -> N
     """Persist a 2-leg combo bet into `paper_combos` for prospective tracking and auto-settlement."""
     conn = _open_db(db_path)
     conn.executescript(PAPER_SCHEMA)
+    ledger.ensure_ledger(conn)
     l1, l2 = combo["leg_1"], combo["leg_2"]
     cid = f"{combo.get('combo_type','COMBO')}::{l1.get('match','')}::{l1.get('pick','')}___{l2.get('match','')}::{l2.get('pick','')}"
     ko = max(str(l1.get("kickoff") or ""), str(l2.get("kickoff") or ""))
@@ -4544,12 +4579,16 @@ def _upsert_paper_combo(db_path: Path, combo: dict[str, Any], now_iso: str) -> N
         if any(m and (m_tot[m] >= 2 or m_type[(c_type, m)] >= 1) for m in (m1, m2)):
             conn.close()
             return
+        leg_sources = {
+            leg.get("price_source") or ledger.default_price_source(str(leg.get("event_id") or ""), "") for leg in (l1, l2)
+        }
+        combo_source = next((s for s in ("estimated", "derived") if s in leg_sources), "bookmaker")
         conn.execute(
             """
             INSERT INTO paper_combos (
                 combo_id, combo_type, combo_label, kickoff, leg1_json, leg2_json,
-                combined_prob, combined_odds, min_fair_odds, ev_pct, status, logged_at, updated_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,'PENDING',?,?)
+                combined_prob, combined_odds, min_fair_odds, ev_pct, status, logged_at, updated_at, price_source, model_version
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,'PENDING',?,?,?,?)
             """,
             (
                 cid,
@@ -4564,6 +4603,8 @@ def _upsert_paper_combo(db_path: Path, combo: dict[str, Any], now_iso: str) -> N
                 float(combo["ev_pct"]),
                 now_iso,
                 now_iso,
+                combo_source,
+                ledger.model_version(),
             ),
         )
     conn.commit()
@@ -4756,95 +4797,14 @@ def settle_pending_paper_combos(db_path: Path) -> int:
             )
             settled_n += 1
     stale_combo_cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn.execute(
-        "DELETE FROM paper_combos WHERE status = 'PENDING' AND kickoff < ? AND (leg1_hit IS NULL OR leg2_hit IS NULL)",
-        (stale_combo_cutoff,),
+    ledger.delete_with_reason(
+        conn, "paper_combos", "stale_ungradeable_combo",
+        "status = 'PENDING' AND kickoff < ? AND (leg1_hit IS NULL OR leg2_hit IS NULL)", (stale_combo_cutoff,),
     )
     conn.commit()
     conn.close()
     return settled_n
 
-
-# Historical settled losses that are now strictly filtered out by our upgraded pre-match model gates:
-# - Genoa vs Juventus (ita.1, 401874988): Filtered by Squad Depletion & Injury Gate (10 Juventus players out, 5 FWD)
-# - Bayern Munich W vs Real Madrid W (uefa.wchampions, 401916999): Filtered by Stalemate-Draw & Indiscipline Veto (p_mkt < 0.65, draws > 0.80, dom < -0.30, disc < -0.60)
-# - AC Milan vs Bologna (ita.1, 401874993): Filtered by Weak-Shot-Dominance & Stalemate-Rebound Veto (sot_d < 0.35, draws > 0.80, dom < -0.30)
-# - Coulson vs Davies (darts, sr_75997600): Filtered by Darts Immediate H2H Loss & Odds Ceiling Gate (fav_lost_last_h2h=True, odds=1.49 > 1.42)
-# - Machelski vs Nocun (table_tennis, sr_76079070): Filtered by Table Tennis Session Workload & 5-Set Decider Hangover Gate (14 sets in 3h, lost prior 2-3)
-# - Samsonova vs Watson (wta, 187117): Filtered by Stale Career-Elo & Zero-Recent-Form Veto (all_elo_diff=247.9, game_win_pct_diff=-0.01, form_6m_diff=0.0)
-# - Griekspoor vs Lehecka (atp, 185063): Filtered by Court-Acclimatization Veto (win_prob=0.754 < 0.80, tourn_wins_diff=-1)
-# - Xinran Sun vs Claire Liu (wta, 185732): Filtered by Sub-72% Negative Game-Share & Stale-Form Veto (game_win_pct_diff=-0.04, form_6m_diff=0.0, game_elo_diff=76.5 < 85.0)
-# - Francesca Jones vs Nauhany Vitoria Leme Da Silva (wta, 185776): Filtered by Compressed-Turnaround + Negative Physical Endurance Veto (pick_rest=25.8h vs opp_rest=45.4h, decider_diff=-0.05) + mid-match injury retirement (5-7, Ret.)
-# - Dallas Stars vs Montreal Canadiens (nhl, 401892606): Filtered by NHL Blowout-Defeat & Surging-Opponent Goalie Wall Veto (pick_last_margin=-4.0, opp_win_rate_3=1.0, opp_ga_3=0.67)
-# - Savehof vs Amo (handball, sr_73731666): Filtered by Handball Non-Tipico Momentum & Loss-Streak Gate (is_tipico=False, fav_loss_streak=1)
-# - BM Caserio Ciudad Real vs Logrono (handball, sr_72982618): Filtered by Handball Draw-Prone & Road Stalemate Veto (side='A', odds=1.60, recent3_diff_fav=0.0, fav_recent_draws=2)
-# - Beveridge vs Wiles (darts, sr_76162490): Filtered by Darts Session Momentum & Decider Hangover Gate (is_tipico=False, odds=1.37 > 1.32, lost 3-4 decider 36m prior)
-# - Villarreal vs Espanyol (esp.1, 401882817): Filtered by Clinical Overperformance & Zero-Rebound Regression Veto (p_mkt=0.6736 < 0.68, dom_rebound=-0.408 < -0.30, recent_draws=-0.436 < -0.40; out-shot on target 3-5 and 5-7 in 2 prior matches)
-# - Dallas Mavericks vs Houston Rockets (nba, 401909283): Filtered by NBA Surging Home Underdog & Blowout-Momentum Veto (side='A', p_mod=0.6739 < 0.72, rest_for_pick=0.0, opp_win_rate_3=0.67, opp_last_margin=+24.0 vs OKC)
-# - Krejci, Richard vs Hradecky, Jakub (table_tennis, sr_76183982): Filtered by Table Tennis >=1.44 Elite Form Gate (best_odds=1.48 >= 1.44, fav_wr=0.60 < 0.75, form_diff=0.40 < 0.45)
-# - Wichowski, Grzegorz vs Wiciok, Piotr (table_tennis, sr_76191888): Filtered by Table Tennis Loss-Streak & 5-Set Decider Hangover Veto (fav_loss_streak=1, fav_last_lost_5set=True)
-# - Slawinski, Kacper vs Buczynski, Witold (table_tennis, sr_76026056): Filtered by Table Tennis Loss-Streak & Pre-Match Session Loss Veto (lost 0-3 to Adamus immediately prior)
-_FILTERED_OUT_HISTORICAL_LOSS_EIDS: tuple[tuple[str, str], ...] = (
-    ("ita.1", "401874988"),
-    ("uefa.wchampions", "401916999"),
-    ("ita.1", "401874993"),
-    ("darts", "sr_75997600"),
-    ("table_tennis", "sr_76079070"),
-    ("wta", "187117"),
-    ("atp", "185063"),
-    ("wta", "185732"),
-    ("wta", "185776"),
-    ("nhl", "401892606"),
-    ("handball", "sr_73731666"),
-    ("handball", "sr_72982618"),
-    ("darts", "sr_76162490"),
-    ("esp.1", "401882817"),
-    ("nba", "401909283"),
-    ("table_tennis", "sr_76183982"),
-    ("table_tennis", "sr_76191888"),
-    ("table_tennis", "sr_76026056"),
-    ("ger.1", "401884754"),
-    ("atp", "185158"),
-    ("handball", "sr_72841792"),
-    ("curling", "sr_74516762"),
-    ("table_tennis", "sr_76224560"),
-    ("table_tennis", "sr_76216746"),
-    ("table_tennis", "sr_76218340"),
-    ("table_tennis", "sr_76216682"),
-    ("atp", "186465"),
-    ("atp", "186499"),
-    ("atp", "186483"),
-    ("atp", "186483::SET_HANDICAP_PLUS_1_5"),
-    ("atp", "186481"),
-    ("table_tennis", "sr_76391532"),
-    ("uefa.europa.conf", "401915831"),
-    ("uefa.europa.conf", "401915742"),
-    ("handball", "sr_72944002"),
-    ("handball", "sr_72944002::DC_X2"),
-    ("table_tennis", "sr_76483356"),
-    ("table_tennis", "sr_76472558"),
-    ("table_tennis", "sr_76472558::SET_HANDICAP_PLUS_1_5"),
-    ("uefa.europa", "401915532"),
-    ("uefa.europa.conf", "401915818"),
-    ("mma", "sr_75595304"),
-    ("esp.1", "401882811"),
-    ("eng.1", "401878760::OVER_2_5"),
-    ("eng.2", "401880165"),
-    ("eng.2", "401880165::DC_X2"),
-    ("ger.1", "401884745::HT_OVER_0_5"),
-    ("por.1", "401885395::HT_OVER_0_5"),
-    ("fra.1", "401876408"),
-    ("nba", "401909943"),
-    ("uefa.wchampions", "401916987::FADE_DC_1X"),
-    ("uefa.nations", "401861145::FADE_DC_1X"),
-    ("nba", "401909972"),
-    ("nba", "401909972::SPREAD_P7.5_H"),
-    ("nhl", "401892691::FADE_PUCKLINE_P1.5_H"),
-    ("nhl", "401892690::FADE_PUCKLINE_P1.5_H"),
-    ("nba", "401909966::FADE_SPREAD_P7.5_A"),
-    ("baseball", "sr_72348032"),
-    ("baseball", "sr_75110796"),
-)
 
 
 def format_paper_bet_pick_label(home: str, away: str, side: str) -> str:
@@ -4984,21 +4944,19 @@ def get_paper_ledger_summary(db_path: Path) -> dict[str, Any]:
     ):
         if col_name not in cols:
             conn.execute(f"ALTER TABLE paper_bets ADD COLUMN {col_name} {col_type}")
-    for f_lg, f_eid in _FILTERED_OUT_HISTORICAL_LOSS_EIDS:
-        conn.execute(
-            "DELETE FROM paper_bets WHERE league = ? AND event_id = ?",
-            (f_lg, f_eid),
-        )
+    ledger.ensure_ledger(conn)
     # Purge any legacy PENDING MMA OVER_1_5 secondary rows, stale ungradeable >36h PENDING rows, or >1.85 3-way Football ML picks that have a DC shield
     now_utc_dt = datetime.now(timezone.utc)
     cutoff_stale_iso = (now_utc_dt - timedelta(hours=36)).strftime("%Y-%m-%dT%H:%M:%SZ")
     max_ko_row = conn.execute("SELECT MAX(kickoff) FROM paper_bets").fetchone()
     max_ko_str = str(max_ko_row[0] or "") if max_ko_row else ""
-    conn.execute("DELETE FROM paper_bets WHERE league = 'mma' AND side LIKE 'OVER_%' AND status = 'PENDING'")
-    conn.execute("DELETE FROM paper_bets WHERE side IN ('H', 'A') AND logged_best_odds > 1.85 AND status = 'PENDING' AND league IN ('esp.1', 'ita.1', 'ger.1', 'fra.1', 'eng.1', 'ned.1', 'por.1', 'eng.2', 'aut.1')")
+    why = "legacy_or_stale_filter"
+    ledger.delete_with_reason(conn, "paper_bets", why, "league = 'mma' AND side LIKE 'OVER_%' AND status = 'PENDING'")
+    ledger.delete_with_reason(conn, "paper_bets", why, "side IN ('H', 'A') AND logged_best_odds > 1.85 AND status = 'PENDING' AND league IN ('esp.1', 'ita.1', 'ger.1', 'fra.1', 'eng.1', 'ned.1', 'por.1', 'eng.2', 'aut.1')")
     if max_ko_str >= (now_utc_dt - timedelta(days=7)).strftime("%Y-%m-%d"):
-        conn.execute("DELETE FROM paper_bets WHERE status = 'PENDING' AND is_live = 0 AND kickoff < ?", (cutoff_stale_iso,))
+        ledger.delete_with_reason(conn, "paper_bets", why, "status = 'PENDING' AND is_live = 0 AND kickoff < ?", (cutoff_stale_iso,))
     conn.commit()
+    recovered = ledger.recovered_losses(conn)
     rows = [
         dict(r)
         for r in conn.execute(
@@ -5021,8 +4979,16 @@ def get_paper_ledger_summary(db_path: Path) -> dict[str, Any]:
     live_active = [r for r in rows if r["status"] == "PENDING" and r.get("is_live")]
     settled = sorted([r for r in rows if r["status"] == "SETTLED"], key=lambda x: x["kickoff"])
     wins = sum(1 for r in settled if (r["pnl_best"] or 0.0) > 0)
-    settled_pnls = [float(r["pnl_best"] or 0.0) for r in settled]
-    settled_cum_pnl = [round(float(v), 2) for v in np.cumsum(settled_pnls)] if settled_pnls else [0.0]
+    # Recovered losses are previously purged published picks: counted in totals, sport split and the equity curve.
+    n_rec = len(recovered)
+    total_settled = len(settled) + n_rec
+    total_pnl_best = sum(float(r["pnl_best"] or 0.0) for r in settled) - n_rec
+    total_pnl_primary = sum(float(r["pnl_primary"] or 0.0) for r in settled) - n_rec
+    timeline = sorted(
+        [(str(r["kickoff"]), float(r["pnl_best"] or 0.0)) for r in settled]
+        + [(str(r.get("kickoff") or ""), -1.0) for r in recovered]
+    )
+    settled_cum_pnl = [round(float(v), 2) for v in np.cumsum([p for _, p in timeline])] if timeline else [0.0]
 
     # Compute Quarter-Kelly compounding bankroll curve (starting at 100.0u bankroll, capped at 2.5% stake per bet)
     kelly_bank = 100.0
@@ -5071,6 +5037,8 @@ def get_paper_ledger_summary(db_path: Path) -> dict[str, Any]:
     by_sport_map: dict[str, list[float]] = defaultdict(list)
     for r in settled:
         by_sport_map[_sp_bucket(r["league"])].append(float(r["pnl_best"] or 0.0))
+    for r in recovered:
+        by_sport_map[_sp_bucket(r["league"])].append(-1.0)
     by_sport_summary = [
         {
             "sport": sp_label,
@@ -5166,12 +5134,13 @@ def get_paper_ledger_summary(db_path: Path) -> dict[str, Any]:
         "total_logged": len(rows),
         "pending_count": len(pending),
         "live_count": len(live_active),
-        "settled_count": len(settled),
+        "settled_count": total_settled,
         "settled_wins": wins,
-        "settled_losses": len(settled) - wins,
-        "settled_roi_best": float(np.mean([r["pnl_best"] for r in settled])) if settled else None,
-        "settled_roi_primary": float(np.mean([r["pnl_primary"] for r in settled])) if settled else None,
-        "settled_profit_u": round(float(np.sum([r["pnl_best"] for r in settled])), 2) if settled else 0.0,
+        "settled_losses": total_settled - wins,
+        "recovered_losses": n_rec,
+        "settled_roi_best": total_pnl_best / total_settled if total_settled else None,
+        "settled_roi_primary": total_pnl_primary / total_settled if total_settled else None,
+        "settled_profit_u": round(total_pnl_best, 2),
         "settled_cum_pnl": settled_cum_pnl,
         "kelly_cum_pnl": kelly_cum_pnl,
         "kelly_growth_pct": kelly_growth_pct,
