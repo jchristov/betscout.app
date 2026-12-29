@@ -33,7 +33,7 @@ from .dashboard import (
     build_best_bets_summary,
     generate_dashboard_html,
 )
-from . import gcs_sync, ledger
+from . import gcs_sync, intelligence, ledger
 from .espn import LEAGUE_LABELS, resolve_competition_label
 from .paper_bet import (
     get_paper_ledger_summary,
@@ -2790,6 +2790,11 @@ def _start_background_auto_poller(root_dir: Path, interval_sec: int = 90) -> thr
                     scan_upcoming_and_log_paper_bets(db_path=db_path, days_ahead=3, export_json_path=rec_path)
                     generate_dashboard_html(rec_path, db_path, dash_path, min_odds=1.10)
 
+                try:
+                    intelligence.daily_tick(db_path)
+                except Exception as exc:
+                    print(f"[intelligence] daily tick failed: {exc}", flush=True)
+
                 # Optional Morning Daily Digest Scheduler (set DAILY_DIGEST_HOUR=9 in model/.env; default disabled unless configured)
                 digest_hr_str = (os.environ.get("DAILY_DIGEST_HOUR") or "").strip()
                 if digest_hr_str.isdigit():
@@ -3507,7 +3512,7 @@ self.addEventListener('fetch', (event) => {{
                 })
                 return
 
-            if parsed.path == "/api/admin/ledger":
+            if parsed.path in ("/api/admin/ledger", "/api/admin/intelligence"):
                 role_l, _, _ = resolve_request_role(
                     db_path,
                     auth_header=self.headers.get("Authorization"),
@@ -3517,7 +3522,11 @@ self.addEventListener('fetch', (event) => {{
                 if role_l != "admin":
                     self._send_json({"ok": False, "error": "admin only"}, status=403)
                     return
-                self._send_json({"ok": True, **ledger.ledger_report(db_path)})
+                if parsed.path == "/api/admin/ledger":
+                    self._send_json({"ok": True, **ledger.ledger_report(db_path)})
+                else:
+                    refresh = (qs.get("refresh") or ["0"])[0] == "1"
+                    self._send_json({"ok": True, **intelligence.latest_report(db_path, refresh=refresh)})
                 return
 
             if parsed.path in ("/api/telegram/status", "/api/social/status", "/api/discord/status", "/api/settings"):

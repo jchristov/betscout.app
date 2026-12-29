@@ -2293,6 +2293,9 @@
       </div>
     </div>
 
+    <!-- TAB 5: MODEL INTELLIGENCE (admin) -->
+    <ModelIntelligence v-if="activeTab === 'intel' && store.isAdmin" />
+
     <!-- App Footer -->
     <footer class="border-t border-slate-700/45 pt-4 mt-4 text-[11.5px] text-slate-400 flex flex-wrap justify-between items-center gap-3">
       <div class="flex items-center gap-2">
@@ -3982,6 +3985,7 @@ import {
   splitScoreAndInterim,
 } from '../utils/formatters';
 import { setupIconifyCollections } from '../utils/iconifySetup';
+import ModelIntelligence from '../components/ModelIntelligence.vue';
 import { type PickCardMeta, renderCanvasPickCard } from '../utils/canvasCard';
 
 setupIconifyCollections();
@@ -3990,7 +3994,7 @@ const store = useBetscoutStore();
 const currentYear = new Date().getFullYear();
 const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.5.0';
 const commitHash = typeof __COMMIT_HASH__ !== 'undefined' ? __COMMIT_HASH__ : 'dev';
-const activeTab = ref<'picks' | 'studio' | 'ledger' | 'audit'>('picks');
+const activeTab = ref<'picks' | 'studio' | 'ledger' | 'audit' | 'intel'>('picks');
 const trackQuickInput = ref<string>('');
 const betBudget = ref<number>(100);
 const selectedDutchMatch = ref<string>('');
@@ -4654,9 +4658,19 @@ const workspaceTabs = computed(() => [
     icon: 'fa6-solid:microscope',
     iconColor: 'text-violet-400',
     label: 'Model Audit & Backtest',
-    badge: '+18.9% ROI',
+    badge: 'Backtest',
     badgeClass: 'bg-violet-500/20 text-violet-300 border-violet-400/50',
   },
+  ...(store.isAdmin
+    ? [{
+        id: 'intel' as const,
+        icon: 'fa6-solid:microscope',
+        iconColor: 'text-rose-400',
+        label: 'Model Intelligence',
+        badge: 'Admin',
+        badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-400/50',
+      }]
+    : []),
 ]);
 
 // Smart Bet Slip calculations

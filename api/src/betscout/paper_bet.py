@@ -3815,6 +3815,7 @@ def _upsert_paper_bet(db_path: Path, pick: dict[str, Any], now_iso: str) -> None
         ("comp_logo", "TEXT"),
         ("home_logo", "TEXT"),
         ("away_logo", "TEXT"),
+        ("model_prob", "REAL"),
     ):
         if col_name not in cols:
             conn.execute(f"ALTER TABLE paper_bets ADD COLUMN {col_name} {col_type}")
@@ -3929,8 +3930,8 @@ def _upsert_paper_bet(db_path: Path, pick: dict[str, Any], now_iso: str) -> None
                 league, event_id, kickoff, time_valid, home, away, comp_logo, home_logo, away_logo,
                 side, tier, composite_score, p_mkt, open_odds, logged_best_odds, logged_primary_odds,
                 latest_close_odds, clv_pct, synthetic_dc_odds, exact_score_pred, factor_breakdown_json,
-                news_signal_json, logged_at, updated_at, status, price_source, model_version
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?,?)
+                news_signal_json, logged_at, updated_at, status, price_source, model_version, model_prob
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?,?,?)
             """,
             (
                 pick["league"],
@@ -3959,6 +3960,9 @@ def _upsert_paper_bet(db_path: Path, pick: dict[str, Any], now_iso: str) -> None
                 now_iso,
                 pick.get("price_source") or ledger.default_price_source(pick["event_id"], pick["tier"]),
                 ledger.model_version(),
+                # `score` is a probability for secondary/fade and probability-scored sports; soccer primaries carry `p_model`
+                pick["score"] if "::" in str(pick["event_id"]) or str(pick["league"]).lower() in ledger.PROB_SCORE_LEAGUES
+                else pick.get("p_model"),
             ),
         )
     conn.commit()

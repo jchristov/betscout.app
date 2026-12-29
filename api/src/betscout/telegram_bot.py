@@ -929,14 +929,7 @@ def notify_new_picks_to_discord(
         s_prof = float(summary.get("settled_profit_u") or 0.0)
         s_roi = float(summary.get("settled_roi_best") or 0.0) * 100.0
 
-        def _row_win_prob(r: dict[str, Any]) -> float:
-            lg_l = str(r.get("league") or "").lower()
-            comp_v = float(r.get("composite_score") or 0.0)
-            if _is_estimated(r) and 0.0 < comp_v < 1.0:
-                return comp_v
-            if lg_l in ("atp", "wta", "nba", "wnba", "nhl", "nfl", "mlb", "table_tennis", "handball", "darts", "curling") and 0.45 <= comp_v <= 0.99:
-                return comp_v
-            return min(max(float(r.get("p_mkt") or 0.62) + 0.04, 0.52), 0.92)
+        _row_win_prob = ledger.published_win_prob
 
         def _format_pick_bullet(r: dict[str, Any]) -> str:
             sp_c = _league_to_sport_cat(r["league"])
@@ -1198,14 +1191,7 @@ def notify_t60_reminders_to_discord(
             raise
         conn.close()
 
-        def _row_win_prob(r: dict[str, Any]) -> float:
-            lg_l = str(r.get("league") or "").lower()
-            comp_v = float(r.get("composite_score") or 0.0)
-            if _is_estimated(r) and 0.0 < comp_v < 1.0:
-                return comp_v
-            if lg_l in ("atp", "wta", "nba", "wnba", "nhl", "nfl", "mlb", "table_tennis", "handball", "darts", "curling") and 0.45 <= comp_v <= 0.99:
-                return comp_v
-            return min(max(float(r.get("p_mkt") or 0.62) + 0.04, 0.52), 0.92)
+        _row_win_prob = ledger.published_win_prob
 
         def _minutes_until(ko_str: str) -> int:
             try:
@@ -1389,15 +1375,7 @@ def send_free_teaser_to_discord(
             ]
             conn_b.close()
             for r in pend_rows:
-                lg_l = str(r.get("league") or "").lower()
-                comp_v = float(r.get("composite_score") or 0.0)
-                wp_v = (
-                    comp_v
-                    if lg_l in ("atp", "wta", "nba", "wnba", "nhl", "nfl", "mlb", "table_tennis", "handball", "darts", "curling") and 0.45 <= comp_v <= 0.99
-                    else min(max(float(r.get("p_mkt") or 0.62) + 0.04, 0.52), 0.92)
-                )
-                if _is_estimated(r) and 0.0 < comp_v < 1.0:
-                    wp_v = comp_v
+                wp_v = ledger.published_win_prob(r)
                 fair_o = round(1.0 / max(wp_v, 0.05), 2)
                 odds_v = round(fair_o * 1.03, 2) if _is_estimated(r) else float(r.get("logged_best_odds") or 1.25)
                 pick_lbl = format_paper_bet_pick_label(r["home"], r["away"], r["side"])

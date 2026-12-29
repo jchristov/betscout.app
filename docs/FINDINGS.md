@@ -607,6 +607,14 @@ An end-to-end audit across **`66,476` finished matches**, **`293` settled live p
     - Admin report: `GET /api/admin/ledger`. Frontend no longer ships hard-coded fallback record numbers (57 settled, +20.07u, 35.2% ROI).
     - **Security/ops:** the Cloud Scheduler secret committed in the public repo was rotated (30-day logs showed no abuse). GCS writes now use generation preconditions with daily backups (`gcs_sync.py`).
 
+20. **Model audit, market benchmark, portfolio limits, challengers and feature test (`intelligence.py`, `market_features.py`, Admin → Model Intelligence)**
+    - **The pre-December record is not reliable evidence.** October shows 127/127 settled picks won and November 88.7%, far above what the same prices imply; earlier releases deleted losses, likely beyond the 59 restored. December, the first mostly notified forward month, is **158 singles, −1.67u (−1.1%)**.
+    - **Recent model ≈ market.** Last 30 days: model Brier 0.210 vs bookmaker 0.207 (n=74); predicted 76.2% vs won 71.2% (flagged as overconfident). The all-time figure (0.122 vs 0.139) is inflated by the missing losses.
+    - **Portfolio limits** (1.5u per fixture, 2u per team-day, 5u per day, 0.25u per combo), applied in log-time order: December −3.4u with 10.2u max drawdown vs −18.0u and 27.1u flat (combos included). Advisory only: ledger stakes stay at 1u for comparability, and the dashboard lists open breaches.
+    - **Champion–challenger** (zero-lookahead, 125 bookmaker picks after 100-result warm-up): champion 0.0%, 50/50 market blend +7.1% on 37 picks, Platt recalibration −0.02%. Samples are too small to promote; predictions for new picks are frozen in append-only `shadow_predictions` and need ≥200 forward picks before promotion.
+    - **Features do not beat the price.** Walk-forward Elo, rest, form, streak and experience added to the closing moneyline: soccer (12,096 test matches) log loss worsens (95% CI −0.0010 to −0.00004); basketball (1,099) and hockey (666) show no significant change. Simulated bets lose in all three. Not used for picks. Deeper signals (injuries, lineups, xG, line history) need data that is not stored historically.
+    - **Monitoring:** one health report per day (`model_health`) with alerts for negative 30-day ROI, overconfidence, calibration drift, stale results and promotable challengers. Recalibration refits automatically in shadow only; nothing is retrained into production. `model_prob` is now stored for new picks. API: `GET /api/admin/intelligence` (`?refresh=1`).
+
 
 
 

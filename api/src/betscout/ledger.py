@@ -63,6 +63,8 @@ SNAPSHOT_FIELDS = {
     ),
 }
 EXTRA_COLUMNS = ("price_source", "model_version")
+# Leagues whose composite_score is itself a win probability (soccer primaries use a z-score composite)
+PROB_SCORE_LEAGUES = ("atp", "wta", "nba", "wnba", "nhl", "nfl", "mlb", "table_tennis", "handball", "darts", "curling")
 
 
 def model_version() -> str:
@@ -72,6 +74,29 @@ def model_version() -> str:
 def default_price_source(event_id: str, tier: str) -> str:
     """Secondary and fade markets are priced from model formulas unless the caller saw a real quote."""
     return "estimated" if "::" in str(event_id) or str(tier) == "fade_trap" else "bookmaker"
+
+
+def settled_price_source(bet: dict[str, Any]) -> str:
+    """Stored provenance, or for pre-ledger rows: real quote for moneylines, unknown for secondary/fade."""
+    if bet.get("price_source"):
+        return str(bet["price_source"])
+    return "bookmaker" if default_price_source(bet.get("event_id") or "", bet.get("tier") or "") == "bookmaker" else "unverified"
+
+
+def recovered_price_source(loss: dict[str, Any]) -> str:
+    """Purged moneylines were priced from real quotes, except possibly tennis (see `_backfill_price_source`)."""
+    return "unverified" if "::" in str(loss["event_id"]) or loss["league"] in ("atp", "wta") else "bookmaker"
+
+
+def published_win_prob(row: dict[str, Any]) -> float:
+    """The win probability shown in pick notifications."""
+    comp = float(row.get("composite_score") or 0.0)
+    source = row.get("price_source") or default_price_source(str(row.get("event_id") or ""), str(row.get("tier") or ""))
+    if source == "estimated" and 0.0 < comp < 1.0:
+        return comp
+    if str(row.get("league") or "").lower() in PROB_SCORE_LEAGUES and 0.45 <= comp <= 0.99:
+        return comp
+    return min(max(float(row.get("p_mkt") or 0.62) + 0.04, 0.52), 0.92)
 
 
 def _now() -> str:
@@ -404,12 +429,9 @@ def ledger_report(db_path: Path) -> dict[str, Any]:
         by_reason.setdefault(withdrawn[key]["reason"], []).append(pnl)
     by_source: dict[str, list[float]] = {}
     for b in settled:
-        source = b.get("price_source") or ("bookmaker" if "::" not in b["event_id"] and b["tier"] != "fade_trap" else "unverified")
-        by_source.setdefault(source, []).append(float(b["pnl_best"]))
+        by_source.setdefault(settled_price_source(b), []).append(float(b["pnl_best"]))
     for r in recovered:
-        # Purged moneylines were priced from real quotes, except possibly tennis (see _backfill_price_source)
-        source = "unverified" if "::" in str(r["event_id"]) or r["league"] in ("atp", "wta") else "bookmaker"
-        by_source.setdefault(source, []).append(-1.0)
+        by_source.setdefault(recovered_price_source(r), []).append(-1.0)
     combo_source: dict[str, list[float]] = {}
     for c in combos:
         source = c.get("price_source") or _combo_price_source(c["leg1_json"], c["leg2_json"])
