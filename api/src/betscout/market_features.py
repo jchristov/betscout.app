@@ -91,8 +91,8 @@ def walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
         if len(train) < MIN_TRAIN or len({r["y"] for r in train}) < 2:
             continue
         y = [r["y"] for r in train]
-        base = LogisticRegression(C=1.0, max_iter=1000).fit([[_logit(r["p_mkt"])] for r in train], y)
-        aug = LogisticRegression(C=0.5, max_iter=1000).fit(
+        base = LogisticRegression(max_iter=1000).fit([[_logit(r["p_mkt"])] for r in train], y)
+        aug = LogisticRegression(max_iter=1000).fit(
             [[_logit(r["p_mkt"])] + [r[f] for f in FEATURES] for r in train], y
         )
         p_base = base.predict_proba([[_logit(r["p_mkt"])] for r in test])[:, 1]
