@@ -33,6 +33,7 @@ from .dashboard import (
     build_best_bets_summary,
     generate_dashboard_html,
 )
+from . import gcs_sync
 from .espn import LEAGUE_LABELS, resolve_competition_label
 from .paper_bet import (
     get_paper_ledger_summary,
@@ -82,30 +83,35 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
 
 
 def _atomic_flush_to_gcs(data_dir: Path, db_path: Path) -> None:
-    """Take a consistent online SQLite backup (`Connection.backup()`) and atomically flush updated state files to `/mnt/gcs`."""
+    """Prune the cache, then persist local state: generation-guarded API uploads on GCP, else a FUSE/volume copy."""
     import os
     import shutil
 
+    syncer = gcs_sync.syncer_from_env(data_dir)
     gcs_dir = Path(os.environ.get("GCS_MOUNT_DIR") or "/mnt/gcs")
-    if not gcs_dir.is_dir():
+    if syncer is None and not gcs_dir.is_dir():
         return
     if db_path.is_file():
-        local_bak = data_dir / ".betscout.db.backup.tmp"
-        tmp_dst = gcs_dir / "betscout.db.sync.tmp"
-        final_dst = gcs_dir / "betscout.db"
         try:
             src_c = sqlite3.connect(db_path, timeout=30.0)
             try:
-                src_c.execute(
-                    "DELETE FROM gismo_http_cache WHERE expires_at < ?",
-                    (time.time() - 3600.0,),
-                )
+                src_c.execute("DELETE FROM gismo_http_cache WHERE expires_at < ?", (time.time() - 3600.0,))
                 src_c.commit()
                 fl_cnt = int((src_c.execute("PRAGMA freelist_count").fetchone() or [0])[0])
                 if fl_cnt >= 5000:
                     src_c.execute("VACUUM")
-            except Exception:
-                pass
+            finally:
+                src_c.close()
+        except Exception:
+            pass
+    if syncer is not None:
+        syncer.flush()
+        return
+    if db_path.is_file():
+        local_bak = data_dir / ".betscout.db.backup.tmp"
+        tmp_dst = gcs_dir / "betscout.db.sync.tmp"
+        try:
+            src_c = sqlite3.connect(db_path, timeout=30.0)
             dst_c = sqlite3.connect(local_bak)
             try:
                 src_c.backup(dst_c)
@@ -113,30 +119,20 @@ def _atomic_flush_to_gcs(data_dir: Path, db_path: Path) -> None:
                 dst_c.close()
                 src_c.close()
             shutil.copy2(local_bak, tmp_dst)
-            os.replace(tmp_dst, final_dst)
+            os.replace(tmp_dst, gcs_dir / "betscout.db")
         except Exception:
-            try:
-                tmp_dst.unlink(missing_ok=True)
-            except Exception:
-                pass
+            tmp_dst.unlink(missing_ok=True)
         finally:
-            try:
-                local_bak.unlink(missing_ok=True)
-            except Exception:
-                pass
+            local_bak.unlink(missing_ok=True)
     for fname in ("recommendations.json", "webapp_settings.json", "best_bets.json", "best_bets.csv", "dashboard.html"):
         src_f = data_dir / fname
         if src_f.is_file():
             tmp_dst = gcs_dir / f"{fname}.sync.tmp"
-            final_dst = gcs_dir / fname
             try:
                 shutil.copy2(src_f, tmp_dst)
-                os.replace(tmp_dst, final_dst)
+                os.replace(tmp_dst, gcs_dir / fname)
             except Exception:
-                try:
-                    tmp_dst.unlink(missing_ok=True)
-                except Exception:
-                    pass
+                tmp_dst.unlink(missing_ok=True)
 
 
 from . import load_dotenv as _load_dotenv_once
@@ -4154,15 +4150,7 @@ self.addEventListener('fetch', (event) => {{
                             c_mk.close()
                         except Exception:
                             pass
-                    gcs_dir = Path(os.environ.get("GCS_MOUNT_DIR") or "/mnt/gcs")
-                    if gcs_dir.is_dir():
-                        for fname in ("betscout.db", "recommendations.json", "webapp_settings.json", "best_bets.json", "best_bets.csv", "dashboard.html"):
-                            src_f = data_dir / fname
-                            if src_f.is_file():
-                                try:
-                                    shutil.copy2(src_f, gcs_dir / fname)
-                                except Exception:
-                                    pass
+                    _atomic_flush_to_gcs(data_dir, db_path)
 
                     # Route per-sport morning digests to dedicated sport webhooks
                     global_wh = resolve_discord_webhook_for_sport(None, custom_sport_webhooks=cfg_d.get("sport_webhooks"))

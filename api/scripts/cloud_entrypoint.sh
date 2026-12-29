@@ -8,8 +8,15 @@ set -euo pipefail
 LOCAL_DATA_DIR="/app/data"
 GCS_SYNC_DIR="${GCS_MOUNT_DIR:-/mnt/gcs}"
 mkdir -p "${LOCAL_DATA_DIR}"
+export BETSCOUT_DATA_DIR="${LOCAL_DATA_DIR}"
+# Orders writers: a later-booted instance always wins over a draining one (see betscout/gcs_sync.py).
+export BETSCOUT_WRITER_EPOCH="$(date +%s)"
+PY=/app/.venv/bin/python
 
 sync_from_gcs() {
+  if [ -n "${GCS_DATA_BUCKET:-}" ] && "${PY}" -m betscout.gcs_sync hydrate; then
+    return
+  fi
   if [ -d "${GCS_SYNC_DIR}" ]; then
     echo "📥 Hydrating local ${LOCAL_DATA_DIR} from persistent volume ${GCS_SYNC_DIR}..."
     for f in betscout.db recommendations.json webapp_settings.json best_bets.json best_bets.csv dashboard.html; do
@@ -21,10 +28,15 @@ sync_from_gcs() {
 }
 
 sync_to_gcs() {
+  if [ -n "${GCS_DATA_BUCKET:-}" ]; then
+    "${PY}" -m betscout.gcs_sync flush || true
+    return
+  fi
+  # Fallback for non-GCP volumes without generation preconditions.
   if [ -d "${GCS_SYNC_DIR}" ]; then
     if [ -f "${LOCAL_DATA_DIR}/betscout.db" ]; then
       if [ ! -f "${GCS_SYNC_DIR}/betscout.db" ] || [ "${LOCAL_DATA_DIR}/betscout.db" -nt "${GCS_SYNC_DIR}/betscout.db" ]; then
-        /app/.venv/bin/python -c '
+        "${PY}" -c '
 import os, shutil, sqlite3
 src = "/app/data/betscout.db"
 local_bak = "/app/data/.betscout.db.snapshot.tmp"
@@ -55,16 +67,27 @@ os.remove(local_bak)
 
 sync_from_gcs
 
-# Background periodic sync loop + graceful SIGTERM flush when Cloud Run scales down a container
-if [ -d "${GCS_SYNC_DIR}" ]; then
+/app/.venv/bin/betscout webapp --host "${HOST:-0.0.0.0}" --port "${PORT:-8080}" &
+APP_PID=$!
+
+# Periodic sync + final flush on shutdown. The web server runs as a child so this shell receives SIGTERM.
+if [ -d "${GCS_SYNC_DIR}" ] || [ -n "${GCS_DATA_BUCKET:-}" ]; then
   (
     while true; do
       sleep 60
       sync_to_gcs
     done
   ) &
-  trap 'echo "📤 Flushing local state to ${GCS_SYNC_DIR} before shutdown..."; sync_to_gcs; exit 0' SIGTERM SIGINT
+  SYNC_PID=$!
+  shutdown() {
+    echo "📤 Flushing local state before shutdown..."
+    kill "${SYNC_PID}" 2>/dev/null || true
+    kill -TERM "${APP_PID}" 2>/dev/null || true
+    wait "${APP_PID}" 2>/dev/null || true
+    sync_to_gcs
+    exit 0
+  }
+  trap shutdown SIGTERM SIGINT
 fi
 
-export BETSCOUT_DATA_DIR="${LOCAL_DATA_DIR}"
-exec /app/.venv/bin/betscout webapp --host "${HOST:-0.0.0.0}" --port "${PORT:-8080}"
+wait "${APP_PID}"
