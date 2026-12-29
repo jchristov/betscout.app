@@ -13,6 +13,7 @@ Serves:
 
 from __future__ import annotations
 
+import hmac
 import json
 import sqlite3
 import sys
@@ -249,7 +250,7 @@ def resolve_request_role(
         token = cookie_token
 
     cron_secret = (os.environ.get("BETSCOUT_CRON_SECRET") or "").strip()
-    if cron_secret and token and token == cron_secret:
+    if cron_secret and token and hmac.compare_digest(token.encode(), cron_secret.encode()):
         return "admin", "cloud_scheduler", ""
 
     if not token:
@@ -304,7 +305,7 @@ def verify_admin_request_auth(auth_header: str | None, db_path: Path | None = No
         return False, None, "Authentication required: Sign in with your Admin Google account to perform this action."
 
     cron_secret = (os.environ.get("BETSCOUT_CRON_SECRET") or "").strip()
-    if cron_secret and token == cron_secret:
+    if cron_secret and hmac.compare_digest(token.encode(), cron_secret.encode()):
         return True, "cloud_scheduler", ""
 
     url = f"https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={cfg['api_key']}"

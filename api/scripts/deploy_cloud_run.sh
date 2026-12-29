@@ -19,7 +19,15 @@ BUCKET_NAME="${GCS_DATA_BUCKET:-${PROJECT_ID}-data}"
 FB_API_KEY="${FIREBASE_WEB_API_KEY:-${VITE_FIREBASE_API_KEY:-}}"
 FB_AUTH_DOMAIN="${FIREBASE_AUTH_DOMAIN:-${VITE_FIREBASE_AUTH_DOMAIN:-${PROJECT_ID}.firebaseapp.com}}"
 ADMIN_EMAILS="${BETSCOUT_ADMIN_EMAILS:-${FIREBASE_ADMIN_EMAILS:-support@betscout.app}}"
-CRON_SECRET="${BETSCOUT_CRON_SECRET:-bs_cron_live_9f8e7d6c5b4a3210}"
+# Never commit a default secret. Reuse the live service value, or mint one on first deploy.
+CRON_SECRET="${BETSCOUT_CRON_SECRET:-}"
+if [ -z "${CRON_SECRET}" ]; then
+  CRON_SECRET=$(gcloud run services describe "${SERVICE_NAME}" --project="${PROJECT_ID}" --region="${REGION}" --format=json 2>/dev/null \
+    | python3 -c 'import json,sys; env=json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0].get("env",[]); print(next((e.get("value","") for e in env if e["name"]=="BETSCOUT_CRON_SECRET"),""))' 2>/dev/null || true)
+fi
+if [ -z "${CRON_SECRET}" ]; then
+  CRON_SECRET="bs_cron_$(python3 -c 'import secrets; print(secrets.token_urlsafe(36))')"
+fi
 
 echo "🚀 [1/4] Ensuring Google Cloud Storage bucket gs://${BUCKET_NAME} exists with strict public-access-prevention..."
 if ! gcloud storage buckets describe "gs://${BUCKET_NAME}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
@@ -92,6 +100,8 @@ fi
 echo "⏰ [6/6] Ensuring 24/7 Cloud Scheduler jobs (betscout-auto-sync & betscout-auto-rescan) are active..."
 gcloud services enable cloudscheduler.googleapis.com --project="${PROJECT_ID}" --quiet || true
 CR_URL=$(gcloud run services describe "${SERVICE_NAME}" --project="${PROJECT_ID}" --region="${REGION}" --format="value(status.url)")
+# Scheduler create/update print the job config, including the Authorization header: keep it out of logs.
+exec 3>&1 >/dev/null
 if gcloud scheduler jobs describe betscout-auto-sync --project="${PROJECT_ID}" --location="${REGION}" >/dev/null 2>&1; then
   gcloud scheduler jobs update http betscout-auto-sync \
     --project="${PROJECT_ID}" \
@@ -165,6 +175,8 @@ else
     --attempt-deadline=900s \
     --quiet || true
 fi
+
+exec >&3 3>&-
 
 echo "🔄 [7/7] Triggering warm post-deploy rescan via Cloud Scheduler (betscout-auto-rescan)..."
 gcloud scheduler jobs run betscout-auto-rescan --project="${PROJECT_ID}" --location="${REGION}" --quiet >/dev/null 2>&1 || echo "   ⚠ Post-deploy warm rescan skipped or deferred to Cloud Scheduler."
