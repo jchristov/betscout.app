@@ -618,7 +618,7 @@ An end-to-end audit across **`66,476` finished matches**, **`293` settled live p
 21. **Secondary and fade picks require a bookmaker quote (Dec 30)**
     - Decisions: no exposure limits (portfolio results stay informational); publish secondary/fade picks only with a real bookmaker price; keep the existing performance claims for now.
     - Applied at the source (scans, on-demand analysis), in the ledger insert, combo legs, new-pick, reminder, teaser and in-play alerts. Derived double chance (computed from 1X2) does not count as a quote. All fade prices are formulas, so fades are no longer published. A risky 1X2 pick stays suppressed even when its shield is dropped. Match winners are unaffected, including tennis winners priced at a model minimum.
-    - Already-issued unverified picks stay in the ledger and are graded; they are not re-announced.
+    - Already-issued unverified picks stay in the ledger and are graded; they are not re-announced, and the rescan re-check leaves them in place. (The first deploy missed this and withdrew one announced fade, AS Monaco DC X2, on Jan 2; it was restored.)
     - Effect: the soccer scan's daily odds feed carries only 1X2 prices, so soccer double chance/DNB picks and most shield combos stop. A live scan on Dec 30 produced no secondary picks. Totals with an ESPN quote can still appear.
 
 

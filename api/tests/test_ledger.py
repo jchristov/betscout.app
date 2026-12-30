@@ -1,11 +1,18 @@
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 
 from betscout import ledger
+from betscout.enrich import DETAILS_SCHEMA
 from betscout.ingest import SCHEMA
-from betscout.paper_bet import PAPER_SCHEMA, _upsert_paper_bet, get_paper_ledger_summary
+from betscout.paper_bet import (
+    PAPER_SCHEMA,
+    _upsert_paper_bet,
+    get_paper_ledger_summary,
+    scan_upcoming_and_log_paper_bets,
+)
 from betscout.telegram_bot import notify_new_picks_to_discord
 
 
@@ -73,6 +80,29 @@ def test_old_unverified_secondary_picks_are_not_announced(tmp_path):
         conn.execute("UPDATE paper_bets SET price_source = NULL WHERE event_id = '2::OVER_2_5'")
 
     assert notify_new_picks_to_discord(db, dry_run=True)["notified_picks_count"] == 1
+
+
+def test_rescan_keeps_already_issued_unverified_picks(tmp_path):
+    db = _db(tmp_path)
+    with sqlite3.connect(db) as conn:
+        conn.executescript(DETAILS_SCHEMA)
+    now = datetime.now(timezone.utc).isoformat()
+    _upsert_paper_bet(db, _pick("1", league="nhl"), now)
+    _upsert_paper_bet(db, _pick("2::FADE_PUCKLINE_P1.5_H", league="nhl", tier="fade_trap", price_source="bookmaker"), now)
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE paper_bets SET price_source = NULL WHERE tier = 'fade_trap'")
+
+    model = (None, {}, {}, {}, None, {})
+    with patch("betscout.paper_bet.scan_upcoming_tennis", return_value=[]), \
+         patch("betscout.paper_bet.scan_upcoming_other_sports", return_value=[]), \
+         patch("betscout.paper_bet.build_frozen_model_and_team_state", return_value=model), \
+         patch("betscout.paper_bet._build_team_player_attack_history", return_value={}), \
+         patch("betscout.paper_bet._fetch_live_json", return_value={}):
+        scan_upcoming_and_log_paper_bets(db, leagues=())
+
+    with sqlite3.connect(db) as conn:
+        # The match winner no longer qualifies and is withdrawn; the issued fade stays
+        assert conn.execute("SELECT event_id FROM paper_bets").fetchall() == [("2::FADE_PUCKLINE_P1.5_H",)]
 
 
 def test_purged_losses_are_restored_to_the_summary(tmp_path):

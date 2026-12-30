@@ -3750,7 +3750,7 @@ def scan_upcoming_and_log_paper_bets(
     c_rev.row_factory = sqlite3.Row
     ledger.set_reason(c_rev, "rescan_no_longer_qualifies")
     for r_pend in c_rev.execute(
-        "SELECT league, event_id, kickoff, is_live, live_score, clv_pct FROM paper_bets WHERE status = 'PENDING'",
+        "SELECT league, event_id, kickoff, is_live, live_score, clv_pct, tier, price_source FROM paper_bets WHERE status = 'PENDING'",
     ).fetchall():
         lg_p = r_pend["league"].lower()
         eid_p = str(r_pend["event_id"])
@@ -3764,6 +3764,9 @@ def scan_upcoming_and_log_paper_bets(
             c_rev.execute("DELETE FROM paper_bets WHERE league = ? AND event_id = ? AND status = 'PENDING'", (r_pend["league"], eid_p))
             continue
         if is_really_live or ko_p <= now_iso:
+            continue
+        # Issued before the quote rule: scans no longer produce these, so their absence says nothing about them
+        if not ledger.publishable(dict(r_pend)):
             continue
         if lg_p in ("atp", "wta") and ko_p <= tennis_max_iso and (lg_p, base_eid_p) not in valid_tennis_eids:
             c_rev.execute("DELETE FROM paper_bets WHERE league = ? AND event_id = ? AND status = 'PENDING'", (r_pend["league"], eid_p))
