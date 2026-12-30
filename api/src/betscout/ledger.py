@@ -71,9 +71,23 @@ def model_version() -> str:
     return (os.environ.get("BETSCOUT_MODEL_VERSION") or "dev").strip()
 
 
+def is_secondary(event_id: str, tier: str) -> bool:
+    return "::" in str(event_id) or str(tier) == "fade_trap"
+
+
+def publishable(pick: dict[str, Any]) -> bool:
+    """Secondary and fade picks are published only with a real bookmaker quote; match winners always."""
+    return pick.get("price_source") == "bookmaker" or not is_secondary(pick.get("event_id") or "", pick.get("tier") or "")
+
+
+def verified_opportunities(opportunities: Iterable[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Secondary/fade opportunities that carry a real bookmaker quote."""
+    return [o for o in opportunities or [] if o.get("price_source") == "bookmaker"]
+
+
 def default_price_source(event_id: str, tier: str) -> str:
     """Secondary and fade markets are priced from model formulas unless the caller saw a real quote."""
-    return "estimated" if "::" in str(event_id) or str(tier) == "fade_trap" else "bookmaker"
+    return "estimated" if is_secondary(event_id, tier) else "bookmaker"
 
 
 def settled_price_source(bet: dict[str, Any]) -> str:

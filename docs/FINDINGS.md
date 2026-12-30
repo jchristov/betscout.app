@@ -615,6 +615,12 @@ An end-to-end audit across **`66,476` finished matches**, **`293` settled live p
     - **Features do not beat the price.** Walk-forward Elo, rest, form, streak and experience added to the closing moneyline: soccer (12,096 test matches) log loss worsens (95% CI −0.0010 to −0.00004); basketball (1,099) and hockey (666) show no significant change. Simulated bets lose in all three. Not used for picks. Deeper signals (injuries, lineups, xG, line history) need data that is not stored historically.
     - **Monitoring:** one health report per day (`model_health`) with alerts for negative 30-day ROI, overconfidence, calibration drift, stale results and promotable challengers. Recalibration refits automatically in shadow only; nothing is retrained into production. `model_prob` is now stored for new picks. API: `GET /api/admin/intelligence` (`?refresh=1`).
 
+21. **Secondary and fade picks require a bookmaker quote (Dec 30)**
+    - Decisions: no exposure limits (portfolio results stay informational); publish secondary/fade picks only with a real bookmaker price; keep the existing performance claims for now.
+    - Applied at the source (scans, on-demand analysis), in the ledger insert, combo legs, new-pick, reminder, teaser and in-play alerts. Derived double chance (computed from 1X2) does not count as a quote. All fade prices are formulas, so fades are no longer published. A risky 1X2 pick stays suppressed even when its shield is dropped. Match winners are unaffected, including tennis winners priced at a model minimum.
+    - Already-issued unverified picks stay in the ledger and are graded; they are not re-announced.
+    - Effect: the soccer scan's daily odds feed carries only 1X2 prices, so soccer double chance/DNB picks and most shield combos stop. A live scan on Dec 30 produced no secondary picks. Totals with an ESPN quote can still appear.
+
 
 
 

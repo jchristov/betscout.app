@@ -6,6 +6,7 @@ import pytest
 from betscout import ledger
 from betscout.ingest import SCHEMA
 from betscout.paper_bet import PAPER_SCHEMA, _upsert_paper_bet, get_paper_ledger_summary
+from betscout.telegram_bot import notify_new_picks_to_discord
 
 
 def _db(tmp_path, matches=()):
@@ -38,9 +39,8 @@ def test_withdrawn_pick_stays_visible_and_is_graded(tmp_path):
     _upsert_paper_bet(db, _pick("1::OVER_2_5", side="OVER_GOALS_2.5", tier="totals_over"), now)
 
     with sqlite3.connect(db) as conn:
-        assert dict(conn.execute("SELECT event_id, price_source FROM paper_bets").fetchall()) == {
-            "1": "bookmaker", "1::OVER_2_5": "estimated",
-        }
+        # A secondary market without a bookmaker quote is never published
+        assert conn.execute("SELECT event_id, price_source FROM paper_bets").fetchall() == [("1", "bookmaker")]
         conn.execute("UPDATE paper_bets SET pick_notified_at = ? WHERE event_id = '1'", (now,))
         with ledger.reason(conn, "xi_or_injury_veto"):
             conn.execute("DELETE FROM paper_bets WHERE event_id = '1'")
@@ -61,6 +61,18 @@ def test_withdrawn_pick_stays_visible_and_is_graded(tmp_path):
     assert report["notified"]["profit_u"] == -1.0
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM paper_bets WHERE event_id = '1'").fetchone()[0] == 0
+
+
+def test_old_unverified_secondary_picks_are_not_announced(tmp_path):
+    db = _db(tmp_path)
+    now = datetime.now(timezone.utc).isoformat()
+    _upsert_paper_bet(db, _pick("1"), now)
+    _upsert_paper_bet(db, _pick("2::OVER_2_5", side="OVER_GOALS_2.5", tier="totals_over", price_source="bookmaker"), now)
+    with sqlite3.connect(db) as conn:
+        # Rows logged before price provenance existed have no source
+        conn.execute("UPDATE paper_bets SET price_source = NULL WHERE event_id = '2::OVER_2_5'")
+
+    assert notify_new_picks_to_discord(db, dry_run=True)["notified_picks_count"] == 1
 
 
 def test_purged_losses_are_restored_to_the_summary(tmp_path):

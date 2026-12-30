@@ -898,6 +898,7 @@ def notify_new_picks_to_discord(
                 for r in conn.execute(
                     "SELECT * FROM paper_bets WHERE status = 'PENDING' AND pick_notified_at IS NULL AND (is_live = 0 OR is_live IS NULL) ORDER BY kickoff ASC"
                 ).fetchall()
+                if ledger.publishable(dict(r))
             ]
             if not unnotified_picks:
                 conn.execute("COMMIT")
@@ -1169,6 +1170,7 @@ def notify_t60_reminders_to_discord(
                     (now_iso, horizon_iso),
                 ).fetchall()
                 if not str(r["kickoff"]).endswith("T04:00Z") and not str(r["kickoff"]).endswith("T04:00:00Z")
+                and ledger.publishable(dict(r))
             ]
             if not candidates:
                 conn.execute("COMMIT")
@@ -1372,6 +1374,7 @@ def send_free_teaser_to_discord(
                 for r in conn_b.execute(
                     "SELECT * FROM paper_bets WHERE status = 'PENDING' AND (is_live = 0 OR is_live IS NULL) ORDER BY kickoff ASC"
                 ).fetchall()
+                if ledger.publishable(dict(r))
             ]
             conn_b.close()
             for r in pend_rows:
@@ -1564,6 +1567,8 @@ def notify_inplay_rebound_edges_to_discord(
             to_notify: list[tuple[dict[str, Any], dict[str, Any]]] = []
             now_claim = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             for r in rows:
+                if not ledger.publishable(r):
+                    continue
                 item_k = f"{r['league']}:{r['event_id']}".lower()
                 if not dry_run and item_k in _INPLAY_NOTIFIED_MEMORY:
                     continue

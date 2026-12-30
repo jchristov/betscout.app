@@ -1207,7 +1207,7 @@ def generate_dashboard_html(
         tm_pred = tp.get("totals_market") or {}
         tm_suffix = (
             f' · <span class="pill" title="Exp Games: {tm_pred.get("expected_games")}">{html.escape(str(tm_pred.get("recommended")))} ({float(tm_pred.get("prob") or 0)*100:.0f}%)</span>'
-            if tm_pred.get("recommended")
+            if tm_pred.get("recommended") and tm_pred.get("book_odds")
             else ""
         )
         set_cell = (

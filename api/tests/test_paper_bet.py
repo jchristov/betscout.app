@@ -314,19 +314,26 @@ def test_starting_xi_gate_and_dashboard(tmp_path: Path):
         [{
             "sport": "hockey", "league": "NHL", "home": "Oilers", "away": "Flames", "side": "H", "pick": "Oilers",
             "p_model": 0.72, "best_odds": 1.48, "composite_score": 0.28, "kickoff": "2026-10-25T21:00Z",
-            "secondary_opportunities": [{"market_type": "OVER_5.5_GOALS", "market_label": "Totals O/U", "pick_name": "Over 5.5 Goals", "side": "OVER_GOALS_5.5", "tier": "totals_over", "win_prob": 0.62, "odds": 1.85}],
+            "secondary_opportunities": [
+                {"market_type": "OVER_5.5_GOALS", "market_label": "Totals O/U", "pick_name": "Over 5.5 Goals", "side": "OVER_GOALS_5.5", "tier": "totals_over", "win_prob": 0.62, "odds": 1.85, "price_source": "bookmaker"},
+                {"market_type": "PUCKLINE_P1.5_H", "market_label": "Puck Line", "pick_name": "Oilers +1.5", "side": "PUCKLINE_P1.5_H", "tier": "set_shield", "win_prob": 0.84, "odds": 1.30, "price_source": "bookmaker"},
+            ],
         }, {
             "sport": "basketball", "league": "NBA", "home": "Celtics", "away": "Knicks", "side": "H", "pick": "Celtics",
             "p_model": 0.66, "best_odds": 1.54, "composite_score": 0.26, "kickoff": "2026-10-25T23:00Z",
-            "secondary_opportunities": [{"market_type": "OVER_225.5_POINTS", "market_label": "Totals O/U", "pick_name": "Over 225.5 Pts", "side": "OVER_POINTS_225.5", "tier": "totals_over", "win_prob": 0.63, "odds": 1.90}],
+            "secondary_opportunities": [{"market_type": "OVER_225.5_POINTS", "market_label": "Totals O/U", "pick_name": "Over 225.5 Pts", "side": "OVER_POINTS_225.5", "tier": "totals_over", "win_prob": 0.63, "odds": 1.90, "price_source": "bookmaker"}],
         }],
     )
     assert len(doubles) >= 3
     assert all(d["combined_odds"] >= 1.32 and d["combined_prob"] >= 0.44 for d in doubles)
     combo_types = {d["combo_type"] for d in doubles}
     assert "CROSS_SPORT_BANKER" in combo_types
-    assert "DOUBLE_CHANCE_SHIELD" in combo_types
     assert "GOALS_GAMES_TOTALS" in combo_types
+    # The 1X2-derived double chance and formula-priced +1.5 sets / games total are not bookmaker quotes
+    legs = [leg for d in doubles for leg in (d["leg_1"], d["leg_2"])]
+    assert not any(
+        leg["market"].startswith(("Double Chance", "Set Handicap", "Total Games", "Exact Sets")) for leg in legs
+    )
 
     # 7. Bit-for-bit Equivalence Regression Test for Performance Optimizations
     import numpy as np
@@ -2075,6 +2082,7 @@ def test_moving_line_dedup_and_nov2026_gate_optimizations(tmp_path: Path) -> Non
                 "close_odds": odds_v,
                 "synthetic_dc_odds": None,
                 "factors_tanh_z": {"p_model": 0.645},
+                "price_source": "bookmaker",
             },
             ts,
         )
@@ -2261,6 +2269,7 @@ def test_moving_line_dedup_and_nov2026_gate_optimizations(tmp_path: Path) -> Non
                 "close_odds": 1.30,
                 "synthetic_dc_odds": None,
                 "factors_tanh_z": {"p_model": 0.85},
+                "price_source": "bookmaker",
             },
             "2026-11-22T09:00:00Z",
         )

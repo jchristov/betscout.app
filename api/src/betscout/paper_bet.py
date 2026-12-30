@@ -744,7 +744,7 @@ def scan_upcoming_tennis(
                             "ev_pct": ev_pct,
                             "set_score_prediction": set_pred,
                             "totals_market": t_tot_mkt,
-                            "secondary_opportunities": t_sec_opps,
+                            "secondary_opportunities": ledger.verified_opportunities(t_sec_opps),
                             "fav_reliability": t_fav_rel,
                             "factors": {
                                 "game_elo_diff": round(sgn * d_elo_games * 400.0, 1),
@@ -2433,7 +2433,7 @@ def scan_upcoming_other_sports(
                         if oh_dq and oa_dq and len(oh_dq) >= 3 and len(oa_dq) >= 3
                         else None
                     )
-                    if fade_opp:
+                    if fade_opp and fade_opp.get("price_source") == "bookmaker":
                         dog_side_c = str(fade_opp.get("dog_side") or ("A" if side == "H" else "H"))
                         inj_dog = _evaluate_us_sport_injuries_and_news(summary, home, away, dog_side_c)
                         if not inj_dog["vetoed"]:
@@ -2507,7 +2507,7 @@ def scan_upcoming_other_sports(
                     "best_odds": round(odds_pick, 3),
                     "ev_pct": round(ev_pct, 2),
                     "line_total": prices["line_total"],
-                    "secondary_opportunities": sec_opps_us,
+                    "secondary_opportunities": ledger.verified_opportunities(sec_opps_us),
                     "fav_reliability": us_fav_rel,
                     "injury_gate": inj_gate,
                 })
@@ -2797,7 +2797,8 @@ def build_recommended_2leg_doubles(
                 "pick": f"{op['pick']} ({op['side']})",
                 "prob": p_win,
                 "odds": round(odds, 2),
-                "price_source": op.get("price_source") or "bookmaker",
+                "price_source": op.get("price_source")
+                or ledger.default_price_source(str(op.get("event_id") or ""), str(op.get("tier") or "")),
                 "fav_win_pct": float(op_fav_rel.get("win_pct") or 0.0),
                 "fav_gap_pp": float(op_fav_rel.get("gap_pp") or 0.0),
                 "fav_record": str(op_fav_rel.get("record") or ""),
@@ -2839,6 +2840,10 @@ def build_recommended_2leg_doubles(
                     "odds": round(s_odds, 2),
                     "price_source": sec_op.get("price_source") or "estimated",
                 })
+
+    ml_candidates = [c for c in ml_candidates if ledger.publishable(c)]
+    shield_candidates = ledger.verified_opportunities(shield_candidates)
+    totals_candidates = ledger.verified_opportunities(totals_candidates)
 
     doubles: list[dict[str, Any]] = []
     global_match_combo_counts: dict[str, int] = defaultdict(int)
@@ -3453,6 +3458,11 @@ def scan_upcoming_and_log_paper_bets(
                                 and (best_candidate.get("secondary_opportunities") or [])
                             )
                             best_candidate["suppress_primary_ml"] = suppress_3way_ml
+                            # Filtered only after the suppression above, so a risky 1X2 stays hidden even when
+                            # its shield has no bookmaker quote and is dropped too
+                            best_candidate["secondary_opportunities"] = ledger.verified_opportunities(
+                                best_candidate.get("secondary_opportunities")
+                            )
                             if not suppress_3way_ml:
                                 _upsert_paper_bet(db_path, best_candidate, now_iso)
                             for sec_opp in (best_candidate.get("secondary_opportunities") or [])[:1]:
@@ -3523,7 +3533,7 @@ def scan_upcoming_and_log_paper_bets(
                         fav_goal_diff=fav_gd5_soc,
                         league=lg.key,
                     )
-                    if fade_soc:
+                    if fade_soc and fade_soc.get("price_source") == "bookmaker":
                         best_candidate["tier"] = "fade_trap"
                         best_candidate["action"] = "PAPER_BET"
                         best_candidate["suppress_primary_ml"] = True
@@ -3546,6 +3556,10 @@ def scan_upcoming_and_log_paper_bets(
                             },
                             now_iso,
                         )
+
+    for c in qualifying_picks + evaluated_fixtures:
+        if c.get("secondary_opportunities"):
+            c["secondary_opportunities"] = ledger.verified_opportunities(c["secondary_opportunities"])
 
     disabled_sports = _load_disabled_sports(db_path)
     if "soccer" in disabled_sports:
@@ -3899,6 +3913,10 @@ def _upsert_paper_bet(db_path: Path, pick: dict[str, Any], now_iso: str) -> None
                 (h_logo, a_logo, pick["league"], target_eid),
             )
     else:
+        # Unverified secondary/fade prices are never published (match winners are unaffected)
+        if not ledger.publishable(pick):
+            conn.close()
+            return
         # Never insert a brand-new paper bet at or after kickoff (prevents stale pre-match odds & missed T-60m XI/RLM
         # gates when ESPN's scoreboard `state` lags at `'pre'` past kickoff: post-kickoff rows went -25.3% ROI / -4.81u since Nov 28).
         try:

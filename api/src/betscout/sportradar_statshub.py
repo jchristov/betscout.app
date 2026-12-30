@@ -21,6 +21,7 @@ from betscout_sdk import (
     normalize_team_name as _sdk_norm_name,
     parse_prematch_markets as _sdk_parse_prematch_markets,
 )
+from . import ledger
 
 STATSHUB_TIPICO_URL = "https://statshub.sportradar.com/tipico/en/"
 STATSHUB_SPORTRADAR_URL = "https://statshub.sportradar.com/sportradar/en/"
@@ -1183,7 +1184,7 @@ def scan_sportradar_european_sports(
                 "composite_score": round(p_model, 4),
                 "bookmaker_source": "Primary" if cand["is_tipico"] else "Consensus",
                 "form_diff_fav": round(form_diff_fav, 3),
-                "secondary_opportunities": euro_sec_opps,
+                "secondary_opportunities": ledger.verified_opportunities(euro_sec_opps),
             })
     return picks_out
 
