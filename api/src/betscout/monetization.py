@@ -467,14 +467,23 @@ def lock_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     for key in ("best_bets", "qualifying_picks", "tennis_picks", "other_sport_picks"):
         out[key] = [_locked_stub(x) if _is_locked(x) else x for x in out.get(key) or []]
 
+    locked_leg = {"match": LOCKED_LABEL, "pick": "🔒 Unlock Pro Pick", "market": "", "odds": 0, "prob": 0}
+
     def _lock_combo(combo: dict[str, Any]) -> dict[str, Any]:
-        leg = {"match": LOCKED_LABEL, "pick": "🔒 Unlock Pro Pick", "market": "", "odds": 0, "prob": 0}
         return {
             "locked_pro": True, "combo_type": combo.get("combo_type"), "combo_label": combo.get("combo_label"),
-            "status": combo.get("status"), "leg_1": leg, "leg_2": dict(leg),
+            "status": combo.get("status"), "leg_1": dict(locked_leg), "leg_2": dict(locked_leg),
             "combined_prob": round(float(combo.get("combined_prob") or 0.0) * 20) / 20,
             "combined_odds": 0, "min_fair_odds": 0, "ev_pct": 0,
         }
+
+    def _lock_settled_combo(combo: dict[str, Any]) -> dict[str, Any]:
+        # A combo can settle as lost while its other leg is still unplayed
+        out_c = dict(combo)
+        for i in (1, 2):
+            if combo.get(f"leg{i}_hit") is None:
+                out_c[f"leg_{i}"] = dict(locked_leg)
+        return out_c
 
     out["recommended_doubles"] = [_lock_combo(c) for c in out.get("recommended_doubles") or []]
     ledger = out.get("paper_ledger")
@@ -488,7 +497,9 @@ def lock_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
             if b.get("status") != "SETTLED" and _is_locked(b) else b
             for i, b in enumerate(ledger.get("bets") or [])
         ]
-        ledger["combos"] = [c if c.get("status") == "SETTLED" else _lock_combo(c) for c in ledger.get("combos") or []]
+        ledger["combos"] = [
+            _lock_settled_combo(c) if c.get("status") == "SETTLED" else _lock_combo(c) for c in ledger.get("combos") or []
+        ]
         out["paper_ledger"] = ledger
     return strip_admin_fields(out)
 

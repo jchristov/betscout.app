@@ -2958,26 +2958,25 @@ def build_webapp_handler(root_dir: Path) -> type[BaseHTTPRequestHandler]:
                     query_token=(qs.get("token") or [""])[0],
                     cookie_header=self.headers.get("Cookie"),
                 )
-                if role_g == "free" and spa_dist_dir.is_dir():
+                if role_g == "free":
                     # The server-rendered page is a legacy view; free visitors use the app, which is redacted
                     self.send_response(302)
-                    self.send_header("Location", "/app")
+                    self.send_header("Location", "/app" if spa_dist_dir.is_dir() else "https://betscout.app/app")
                     self.end_headers()
                     return
-                target_dash_path = (data_dir / "dashboard_free.html") if role_g == "free" else dash_path
                 generate_dashboard_html(
                     rec_path,
                     db_path,
-                    target_dash_path,
+                    dash_path,
                     min_odds=min_odds,
                     sport_filter=sport,
-                    csv_export_path=best_csv_path if role_g != "free" else None,
-                    json_export_path=best_json_path if role_g != "free" else None,
+                    csv_export_path=best_csv_path,
+                    json_export_path=best_json_path,
                     role=role_g,
                     free_preview_count=int(mon_cfg_g.get("free_preview_picks_count") or 0),
                     run_settle=False,
                 )
-                html_bytes = target_dash_path.read_bytes()
+                html_bytes = dash_path.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "private, no-store, must-revalidate")
@@ -3570,6 +3569,8 @@ self.addEventListener('fetch', (event) => {{
                 }
                 self._send_json(status_payload if is_admin else monetization.strip_admin_fields(status_payload))
                 return
+
+            if parsed.path == "/api/stream":
                 role_st, _act_st, _ = resolve_request_role(
                     db_path,
                     auth_header=self.headers.get("Authorization"),

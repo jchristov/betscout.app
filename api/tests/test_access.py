@@ -2,7 +2,11 @@
 
 import json
 import sqlite3
+import threading
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
+from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 from betscout.enrich import DETAILS_SCHEMA
@@ -15,7 +19,7 @@ from betscout.monetization import (
     verify_and_provision_stripe_session,
 )
 from betscout.paper_bet import PAPER_SCHEMA, _upsert_paper_bet
-from betscout.webapp import _build_live_snapshot
+from betscout.webapp import _build_live_snapshot, build_webapp_handler
 
 
 def test_free_snapshot_contains_no_pick_identity(tmp_path, monkeypatch):
@@ -37,6 +41,15 @@ def test_free_snapshot_contains_no_pick_identity(tmp_path, monkeypatch):
     }
     _upsert_paper_bet(db, pick, datetime.now(timezone.utc).isoformat())
     (tmp_path / "recommendations.json").write_text(json.dumps({"qualifying_picks": [pick]}))
+    with sqlite3.connect(db) as conn:
+        # A combo already lost on its first leg still has an unplayed second leg
+        conn.execute(
+            "INSERT INTO paper_combos (combo_id, combo_type, combo_label, kickoff, leg1_json, leg2_json, combined_prob,"
+            " combined_odds, min_fair_odds, ev_pct, status, leg1_hit, pnl, logged_at, updated_at)"
+            " VALUES ('c', 'T', 'T', ?, ?, ?, 0.5, 2.0, 2.0, 0, 'SETTLED', 0, -1, ?, ?)",
+            (kickoff, json.dumps({"match": "Lost vs Leg", "pick": "Lost"}),
+             json.dumps({"match": "Secretford vs Hiddenham", "pick": "Secretford", "event_id": "777001"}), kickoff, kickoff),
+        )
 
     snapshot = _build_live_snapshot(tmp_path / "recommendations.json", db, role="free")
 
@@ -45,6 +58,38 @@ def test_free_snapshot_contains_no_pick_identity(tmp_path, monkeypatch):
         assert secret not in text, secret
     assert snapshot["best_bets"] and all(b["locked_pro"] for b in snapshot["best_bets"])
     assert "Secretford" in json.dumps(_build_live_snapshot(tmp_path / "recommendations.json", db, role="admin"))
+
+
+def test_routes_over_http_refuse_picks_to_anonymous(tmp_path, monkeypatch):
+    monkeypatch.setenv("MONETIZATION_ENABLED", "1")
+    monkeypatch.setenv("FIREBASE_AUTH_REQUIRED", "1")
+    (tmp_path / "data").mkdir()
+    monkeypatch.setenv("BETSCOUT_DATA_DIR", str(tmp_path / "data"))
+    with sqlite3.connect(tmp_path / "data" / "betscout.db") as conn:
+        conn.executescript(SCHEMA)
+        conn.executescript(PAPER_SCHEMA)
+        conn.executescript(DETAILS_SCHEMA)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), build_webapp_handler(tmp_path))
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def status(path):
+        try:
+            with urllib.request.urlopen(base + path, timeout=20) as r:
+                return r.status, r.headers.get("Content-Type", "")
+        except urllib.error.HTTPError as e:
+            return e.code, ""
+
+    try:
+        for path in ("/api/best-bets.csv", "/api/pick-card.png", "/api/analyze-live?q=A+vs+B",
+                     "/api/analyze-entity?q=A"):
+            assert status(path)[0] == 403, path
+        code, content_type = status("/api/stream")
+        assert code == 200 and content_type.startswith("text/event-stream")
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_public_dossier_drops_model_output():

@@ -628,7 +628,7 @@ An end-to-end audit across **`66,476` finished matches**, **`293` settled live p
     - Paywall fix: locked picks exposed secondary pick names (and injury lists) to anonymous visitors (pre-existing since Oct 26). These are now redacted. `event_id` and `side` of locked picks are still exposed.
 
 23. **Access audit: every leak closed (`monetization.py`, `webapp.py`)**
-    - Free visitors get locked entries reduced to sport, day and a win probability rounded to 5pp. No teams, league, kickoff time, odds, side or ids, in the snapshot, live stream, ledger or combos.
+    - Free visitors get locked entries reduced to sport, day and a win probability rounded to 5pp. No teams, league, kickoff time, odds, side or ids, in the snapshot, live stream, ledger or combos (including unplayed legs of combos already lost).
     - `/api/best-bets.csv` (the admin's full export), `/api/pick-card.png` and the analyzer endpoints are Pro only. Match inspector and match center show results and form only. The legacy server-rendered dashboard redirects free visitors to `/app`. Webhook/channel settings are admin only.
     - **Billing:** production uses Stripe **test** keys, so a public test card bought Pro access and API keys, and the unsigned webhook could grant them directly. Test-mode payments now grant nothing (`STRIPE_ALLOW_TEST_MODE=1` to override); without a webhook secret an event must be confirmed by Stripe; keys are issued only by session verification; cancellations revoke access (previously ignored); checkout redirects only to our hosts.
     - Sign-in: a missing Firebase `emailVerified` is now treated as unverified.
