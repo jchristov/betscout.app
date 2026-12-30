@@ -307,7 +307,7 @@
             <div class="grid grid-cols-2 gap-3">
               <div class="p-3.5 rounded-xl bg-slate-950/75 border border-slate-700/70">
                 <div class="text-[10.5px] font-bold uppercase tracking-wider text-slate-300">BOOKMAKER ODDS</div>
-                <div class="font-mono text-xl font-extrabold text-amber-300 mt-1">{{ freeTeaser.odds.toFixed(2) }}</div>
+                <div class="font-mono text-xl font-extrabold text-amber-300 mt-1">{{ freeTeaser.locked_pro ? '🔒' : freeTeaser.odds.toFixed(2) }}</div>
                 <div class="text-[11px] text-slate-400 mt-0.5">Verified Market Line</div>
               </div>
               <div class="p-3.5 rounded-xl bg-slate-950/75 border border-slate-700/70">
@@ -316,7 +316,7 @@
                   {{ (freeTeaser.win_prob * 100).toFixed(1) }}%
                 </div>
                 <div class="text-[11px] text-slate-400 mt-0.5 font-mono">
-                  Min Fair Odds: {{ freeTeaser.min_fair_odds.toFixed(2) }}
+                  Min Fair Odds: {{ freeTeaser.locked_pro ? '🔒' : freeTeaser.min_fair_odds.toFixed(2) }}
                 </div>
               </div>
             </div>
@@ -1326,7 +1326,7 @@ async function openMatchupModal(home: string, away: string, league = '') {
   inspectorLoading.value = true;
   try {
     const qs = new URLSearchParams({ home, away, league });
-    const r = await fetch(`/api/matchup?${qs.toString()}`);
+    const r = await fetch(`/api/matchup?${qs.toString()}`, { headers: store.getAuthHeaders(false) });
     if (r.ok) {
       inspectorData.value = await r.json();
     }

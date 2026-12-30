@@ -939,6 +939,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import { getFormOutcomeSquareClass, splitScoreAndInterim } from '../utils/formatters';
 import { setupIconifyCollections } from '../utils/iconifySetup';
+import { useBetscoutStore } from '../stores/betscoutStore';
 
 setupIconifyCollections();
 
@@ -1435,7 +1436,7 @@ async function fetchDossier() {
   if (lgQ) qs.set('league', lgQ);
 
   try {
-    const resp = await fetch(`/api/match-center?${qs.toString()}`);
+    const resp = await fetch(`/api/match-center?${qs.toString()}`, { headers: useBetscoutStore().getAuthHeaders(false) });
     const data = await resp.json();
     if (data && data.ok !== false && (data.match_info || data.local_detail)) {
       dossier.value = data;

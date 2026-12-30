@@ -666,7 +666,7 @@ export const useBetscoutStore = defineStore('betscout', () => {
   const visibleBestBets = computed(() => {
     const q = searchQuery.value.trim().toLowerCase();
     return activeBestBets.value.filter((b) => {
-      if (Number(b.odds || 0) <= minOdds.value) return false;
+      if (!b.locked_pro && Number(b.odds || 0) <= minOdds.value) return false;
       if (Number(b.win_prob || 0) < minProb.value) return false;
       if (sportFilter.value !== 'all' && b.sport_cat !== sportFilter.value) return false;
       if (marketFilter.value !== 'all') {

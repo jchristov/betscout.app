@@ -615,6 +615,7 @@ export function getBadgeTooltipText(rawLabel?: string | null): string {
 }
 
 export interface BestBetItem {
+  locked_pro?: boolean;
   date: string;
   date_local: string;
   announced_at_local?: string;

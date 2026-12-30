@@ -33,7 +33,7 @@ from .dashboard import (
     build_best_bets_summary,
     generate_dashboard_html,
 )
-from . import gcs_sync, intelligence, ledger, quotes
+from . import gcs_sync, intelligence, ledger, monetization, quotes
 from .espn import LEAGUE_LABELS, resolve_competition_label
 from .paper_bet import (
     get_paper_ledger_summary,
@@ -138,6 +138,12 @@ def _atomic_flush_to_gcs(data_dir: Path, db_path: Path) -> None:
 from . import load_dotenv as _load_dotenv_once
 
 _load_dotenv_once(override=False)
+
+# Routes that return model picks or analysis; free visitors are refused or get public stats only
+PICK_REVEALING_PATHS = (
+    "/api/matchup", "/api/match-center", "/api/analyze-live", "/api/analyze-entity", "/api/pick-card.png",
+    "/api/best-bets.csv",
+)
 
 
 def get_firebase_auth_config() -> dict[str, Any]:
@@ -273,7 +279,7 @@ def resolve_request_role(
             return "free", None, "Invalid or expired Firebase ID token. Please sign in again."
         u0 = users[0]
         email = str(u0.get("email") or "").strip().lower()
-        email_verified = bool(u0.get("emailVerified", True))
+        email_verified = bool(u0.get("emailVerified", False))
         if not email or not email_verified:
             return "free", email, "Verified email address required."
         if email in fb_cfg["admin_emails"]:
@@ -322,7 +328,7 @@ def verify_admin_request_auth(auth_header: str | None, db_path: Path | None = No
             return False, None, "Invalid or expired Firebase ID token. Please sign in again."
         u0 = users[0]
         email = str(u0.get("email") or "").strip().lower()
-        email_verified = bool(u0.get("emailVerified", True))
+        email_verified = bool(u0.get("emailVerified", False))
         if not email or not email_verified:
             return False, email, "Verified email address required."
         if email not in cfg["admin_emails"]:
@@ -531,7 +537,7 @@ def _build_live_snapshot(
         )
     )
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {
+    snapshot = {
         "ok": True,
         "server_time_utc": now_utc,
         "server_time_local": _format_local_time(now_utc, DEFAULT_LOCAL_TZ),
@@ -555,6 +561,16 @@ def _build_live_snapshot(
         "tennis_picks": rec.get("tennis_picks", []),
         "other_sport_picks": rec.get("other_sport_picks", []),
     }
+    if role == "free":
+        from .monetization import get_monetization_config, lock_snapshot
+
+        if get_monetization_config(db_path.parent)["enabled"]:
+            return lock_snapshot(snapshot)
+    elif role != "admin":
+        from .monetization import strip_admin_fields
+
+        return strip_admin_fields(snapshot)
+    return snapshot
 
 
 _MATCHUP_DETAIL_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -2942,6 +2958,12 @@ def build_webapp_handler(root_dir: Path) -> type[BaseHTTPRequestHandler]:
                     query_token=(qs.get("token") or [""])[0],
                     cookie_header=self.headers.get("Cookie"),
                 )
+                if role_g == "free" and spa_dist_dir.is_dir():
+                    # The server-rendered page is a legacy view; free visitors use the app, which is redacted
+                    self.send_response(302)
+                    self.send_header("Location", "/app")
+                    self.end_headers()
+                    return
                 target_dash_path = (data_dir / "dashboard_free.html") if role_g == "free" else dash_path
                 generate_dashboard_html(
                     rec_path,
@@ -3324,11 +3346,26 @@ self.addEventListener('fetch', (event) => {{
                 self._send_json({"ok": False, "error": "Provide ?home=...&away=... or ?team=..."}, status=400)
                 return
 
+            free_visitor = False
+            if parsed.path in PICK_REVEALING_PATHS:
+                free_visitor = resolve_request_role(
+                    db_path,
+                    auth_header=self.headers.get("Authorization"),
+                    api_key_header=self.headers.get("X-API-Key"),
+                    query_token=(qs.get("token") or [""])[0],
+                    cookie_header=self.headers.get("Cookie"),
+                )[0] == "free"
+                if free_visitor and parsed.path not in ("/api/matchup", "/api/match-center"):
+                    self._send_json({"ok": False, "pro_required": True,
+                                     "error": "Match analysis and pick exports are a Pro feature."}, status=403)
+                    return
+
             if parsed.path == "/api/matchup":
                 home_q = (qs.get("home") or [""])[0]
                 away_q = (qs.get("away") or [""])[0]
                 lg_q = (qs.get("league") or [""])[0]
-                self._send_json(_lookup_matchup_detail(db_path, rec_path, home_q, away_q, lg_q))
+                detail = _lookup_matchup_detail(db_path, rec_path, home_q, away_q, lg_q)
+                self._send_json(monetization.public_matchup(detail) if free_visitor else detail)
                 return
 
             if parsed.path == "/api/match-center":
@@ -3336,11 +3373,10 @@ self.addEventListener('fetch', (event) => {{
                 home_mc = (qs.get("home") or [""])[0]
                 away_mc = (qs.get("away") or [""])[0]
                 lg_mc = (qs.get("league") or qs.get("sport") or [""])[0]
-                self._send_json(
-                    _build_match_center_dossier_payload(
-                        db_path, rec_path, match_id=mid_q or None, home=home_mc, away=away_mc, league=lg_mc
-                    )
+                dossier = _build_match_center_dossier_payload(
+                    db_path, rec_path, match_id=mid_q or None, home=home_mc, away=away_mc, league=lg_mc
                 )
+                self._send_json(monetization.public_dossier(dossier) if free_visitor else dossier)
                 return
 
             if parsed.path in ("/api/analyze-live", "/api/analyze-entity"):
@@ -3508,7 +3544,7 @@ self.addEventListener('fetch', (event) => {{
                     cookie_header=self.headers.get("Cookie"),
                 )
                 is_admin = role_s == "admin"
-                self._send_json({
+                status_payload = {
                     "ok": True,
                     "discord": get_discord_env_config(custom_sport_webhooks=cfg_s.get("sport_webhooks")),
                     "telegram": get_telegram_env_config(custom_sport_chats=cfg_s.get("telegram_sport_chats")),
@@ -3531,10 +3567,9 @@ self.addEventListener('fetch', (event) => {{
                         "subscribers": list_subscribers(db_path) if is_admin else [],
                         "subscriber_webhooks": list_subscriber_webhooks(db_path, active_only=False) if is_admin else [],
                     },
-                })
+                }
+                self._send_json(status_payload if is_admin else monetization.strip_admin_fields(status_payload))
                 return
-
-            if parsed.path == "/api/stream":
                 role_st, _act_st, _ = resolve_request_role(
                     db_path,
                     auth_header=self.headers.get("Authorization"),

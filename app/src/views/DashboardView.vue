@@ -1048,11 +1048,11 @@
             </div>
             <div>
               <span class="text-slate-400 block text-[10px]">FAIR ODDS</span>
-              <b class="text-slate-200">{{ Number(b.min_fair_odds || 1.35).toFixed(2) }}</b>
+              <b class="text-slate-200">{{ b.locked_pro ? '🔒' : Number(b.min_fair_odds || 1.35).toFixed(2) }}</b>
             </div>
             <div>
               <span class="text-slate-400 block text-[10px]">MARKET ODDS</span>
-              <b class="text-amber-300">{{ Number(b.odds || 1.3).toFixed(2) }}</b>
+              <b class="text-amber-300">{{ b.locked_pro ? '🔒' : Number(b.odds || 1.3).toFixed(2) }}</b>
             </div>
           </div>
         </div>
@@ -1218,7 +1218,7 @@
                 </div>
               </td>
               <td class="py-2.5 px-2.5 font-mono tabular-nums text-slate-200 whitespace-nowrap">
-                {{ Number(b.min_fair_odds || 1.35).toFixed(2) }}
+                {{ b.locked_pro ? '🔒' : Number(b.min_fair_odds || 1.35).toFixed(2) }}
               </td>
               <td class="py-2.5 px-2.5">
                 <div class="flex flex-wrap items-center gap-1.5">
@@ -1244,7 +1244,8 @@
                 </div>
               </td>
               <td class="py-2.5 px-2.5 font-mono tabular-nums">
-                <div class="flex flex-wrap items-center gap-1.5">
+                <span v-if="b.locked_pro" class="text-slate-400">🔒</span>
+                <div v-else class="flex flex-wrap items-center gap-1.5">
                   <b class="text-amber-300">{{ b.odds_display }}</b>
                   <span
                     class="whitespace-nowrap text-slate-300 cursor-help"
@@ -4779,7 +4780,7 @@ async function openMatchupModal(home: string, away: string, league = '') {
   inspectorLoading.value = true;
   try {
     const qs = new URLSearchParams({ home, away, league });
-    const r = await fetch(`/api/matchup?${qs.toString()}`);
+    const r = await fetch(`/api/matchup?${qs.toString()}`, { headers: store.getAuthHeaders(false) });
     if (r.ok) {
       inspectorData.value = await r.json();
     }
@@ -4831,7 +4832,7 @@ async function runLiveAnalyzer(explicitMode?: 'matchup' | 'entity') {
   try {
     const qs = new URLSearchParams({ q, mode: effectiveMode });
     const endpoint = effectiveMode === 'entity' && !hasVs ? '/api/analyze-entity' : '/api/analyze-live';
-    const r = await fetch(`${endpoint}?${qs.toString()}`);
+    const r = await fetch(`${endpoint}?${qs.toString()}`, { headers: store.getAuthHeaders(false) });
     analyzerResult.value = await r.json();
     if (analyzerResult.value?.mode === 'entity') {
       analyzerMode.value = 'entity';

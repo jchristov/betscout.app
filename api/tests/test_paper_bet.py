@@ -1,6 +1,8 @@
+import json
 import sqlite3
 import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 from collections import deque
 from betscout.dashboard import generate_dashboard_html
@@ -1541,9 +1543,10 @@ def test_monetization_api_keys_subscribers_and_redaction(tmp_path: Path):
     is_sub, tier_sub = check_is_active_subscriber(db_m, "pro_user@gmail.com")
     assert is_sub is True and tier_sub == "pro"
 
-    stripe_payload = b'{"type": "checkout.session.completed", "data": {"object": {"customer_email": "buyer@quant.com", "customer": "cus_123", "subscription": "sub_456", "metadata": {"plan_tier": "api_pro"}}}}'
-    wh_res = handle_stripe_webhook_event(db_m, stripe_payload)
-    assert wh_res["ok"] is True and wh_res["action"] == "provisioned" and wh_res["api_key"]["plan_tier"] == "pro"
+    stripe_payload = b'{"id": "evt_123", "livemode": true, "type": "checkout.session.completed", "data": {"object": {"customer_email": "buyer@quant.com", "customer": "cus_123", "subscription": "sub_456", "payment_status": "paid", "metadata": {"plan_tier": "api_pro"}}}}'
+    with patch("betscout.monetization._stripe_api_call", return_value=json.loads(stripe_payload)):
+        wh_res = handle_stripe_webhook_event(db_m, stripe_payload)
+    assert wh_res["ok"] is True and wh_res["action"] == "provisioned"
     assert check_is_active_subscriber(db_m, "buyer@quant.com")[0] is True
 
     # 3. B2B Subscriber Webhooks

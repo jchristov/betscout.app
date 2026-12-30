@@ -23,11 +23,14 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from . import load_dotenv
 
@@ -431,6 +434,96 @@ def _lock_details(pick: dict[str, Any]) -> None:
             pick[key] = "🔒 Pro analysis" if key == "rationale" else {}
 
 
+LOCKED_LABEL = "🔒 Pro Pick"
+# Settings and channel details only admins may read
+_ADMIN_ONLY_KEYS = ("sport_webhooks", "telegram_sport_chats", "inplay_alert_items")
+
+
+def _is_locked(item: dict[str, Any]) -> bool:
+    return bool(item.get("locked_pro")) or any("🔒" in str(item.get(k) or "") for k in ("match", "home", "player_1"))
+
+
+def _locked_stub(item: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    """Keep only what cannot identify the match or the side: sport, day and a coarse win probability."""
+    day = str(item.get("day_key") or item.get("kickoff") or item.get("date") or "")[:10]
+    prob = float(item.get("win_prob") or item.get("p_model") or item.get("prob") or 0.0)
+    sport = str(item.get("sport_cat") or item.get("sport") or "")
+    kickoff = f"{day}T12:00:00Z" if day else ""
+    return {
+        "locked_pro": True, "home": LOCKED_LABEL, "away": "", "match": LOCKED_LABEL, "pick": "🔒 Unlock Pro Pick",
+        "pick_name": "🔒 Unlock Pro Pick", "tier": "", "side": "", "league": "", "competition": "",
+        "sport": sport, "sport_cat": sport, "sport_icon": item.get("sport_icon") or "", "sport_league": sport.replace("_", " ").title(),
+        "date": kickoff, "kickoff": kickoff, "date_local": day, "kickoff_local": day, "day_key": day, "time_valid": False,
+        "win_prob": round(prob * 20) / 20, "odds": 0, "odds_display": "🔒", "exact_score_pick": "",
+        "min_fair_odds": 0, "p_mkt": 0, "edge_pp": 0, "ev_pct": 0, "edge_score": 0, "clv_pct": 0,
+        "market_type": "", "is_mispriced": False, "secondary_opportunities": [],
+        **extra,
+    }
+
+
+def lock_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Final filter for free visitors, applied to everything a live snapshot returns."""
+    out = dict(snapshot)
+    for key in ("best_bets", "qualifying_picks", "tennis_picks", "other_sport_picks"):
+        out[key] = [_locked_stub(x) if _is_locked(x) else x for x in out.get(key) or []]
+
+    def _lock_combo(combo: dict[str, Any]) -> dict[str, Any]:
+        leg = {"match": LOCKED_LABEL, "pick": "🔒 Unlock Pro Pick", "market": "", "odds": 0, "prob": 0}
+        return {
+            "locked_pro": True, "combo_type": combo.get("combo_type"), "combo_label": combo.get("combo_label"),
+            "status": combo.get("status"), "leg_1": leg, "leg_2": dict(leg),
+            "combined_prob": round(float(combo.get("combined_prob") or 0.0) * 20) / 20,
+            "combined_odds": 0, "min_fair_odds": 0, "ev_pct": 0,
+        }
+
+    out["recommended_doubles"] = [_lock_combo(c) for c in out.get("recommended_doubles") or []]
+    ledger = out.get("paper_ledger")
+    if isinstance(ledger, dict):
+        ledger = dict(ledger)
+        ledger["bets"] = [
+            _locked_stub(
+                b, status=b.get("status"), is_live=b.get("is_live"), logged_best_odds=0, latest_close_odds=0,
+                clv_pct=0, event_id=f"locked-{i}",
+            )
+            if b.get("status") != "SETTLED" and _is_locked(b) else b
+            for i, b in enumerate(ledger.get("bets") or [])
+        ]
+        ledger["combos"] = [c if c.get("status") == "SETTLED" else _lock_combo(c) for c in ledger.get("combos") or []]
+        out["paper_ledger"] = ledger
+    return strip_admin_fields(out)
+
+
+def strip_admin_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    out = dict(payload)
+    if isinstance(out.get("settings"), dict):
+        out["settings"] = {k: v for k, v in out["settings"].items() if k not in _ADMIN_ONLY_KEYS}
+    for key in ("discord_env", "telegram_env", "discord", "telegram", "inplay_alert_items"):
+        if key in out:
+            out[key] = {}
+    return out
+
+
+MATCHUP_PUBLIC_KEYS = (
+    "ok", "home", "away", "league", "h2h", "form_home", "form_away", "h2h_edge", "deep_stats", "sr_match_id",
+    "home_headshot_url", "away_headshot_url", "home_is_club", "away_is_club",
+)
+
+
+def public_matchup(detail: dict[str, Any]) -> dict[str, Any]:
+    """Results and form only: no model pick, probabilities or projections."""
+    return {**{k: detail[k] for k in MATCHUP_PUBLIC_KEYS if k in detail}, "locked_pro": True}
+
+
+def public_dossier(payload: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy({k: v for k, v in payload.items() if k not in ("local_detail", "win_prob_bar", "player_props")})
+    if isinstance(payload.get("local_detail"), dict):
+        out["local_detail"] = public_matchup(payload["local_detail"])
+    status = ((out.get("match_info") or {}).get("match") or {}).get("status")
+    if isinstance(status, dict) and status.get("name") == "PENDING":
+        status["name"] = "Scheduled"  # a pending status would reveal that a pick exists
+    return out
+
+
 def redact_recommendations_for_free_tier(
     rec: dict[str, Any],
     free_preview_count: int = 2,
@@ -521,30 +614,72 @@ def redact_recommendations_for_free_tier(
     return out
 
 
+STRIPE_ACTIVE_STATUSES = ("active", "trialing")
+
+
+def _stripe_test_allowed() -> bool:
+    return (os.environ.get("STRIPE_ALLOW_TEST_MODE") or "").strip() == "1"
+
+
+def _valid_signature(secret: str, raw_body: bytes, sig_header: str | None, tolerance_sec: int = 300) -> bool:
+    parts = dict(item.split("=", 1) for item in (sig_header or "").split(",") if "=" in item)
+    ts, v1 = parts.get("t", ""), parts.get("v1", "")
+    if not ts.isdigit() or abs(time.time() - int(ts)) > tolerance_sec:
+        return False
+    signed = f"{ts}.{raw_body.decode('utf-8', errors='replace')}".encode("utf-8")
+    return hmac.compare_digest(hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest(), v1)
+
+
+def _subscriber_email(db_path: Path, subscription_id: str, customer_id: str) -> str:
+    """Subscription events carry no email, so match the stored Stripe ids."""
+    ensure_monetization_tables(db_path)
+    conn = sqlite3.connect(db_path, timeout=15.0)
+    row = conn.execute(
+        "SELECT email FROM subscribers WHERE (? != '' AND stripe_subscription_id = ?) OR (? != '' AND stripe_customer_id = ?)",
+        (subscription_id, subscription_id, customer_id, customer_id),
+    ).fetchone()
+    conn.close()
+    return str(row[0]) if row else ""
+
+
+def _end_access(db_path: Path, email: str) -> None:
+    upsert_subscriber(db_path=db_path, email=email, status="cancelled")
+    conn = sqlite3.connect(db_path, timeout=15.0)
+    conn.execute("UPDATE api_keys SET active = 0 WHERE owner_email = ? AND label LIKE 'Stripe %'", (email,))
+    conn.commit()
+    conn.close()
+
+
 def handle_stripe_webhook_event(
     db_path: Path,
     raw_body: bytes,
     sig_header: str | None = None,
 ) -> dict[str, Any]:
-    """Process a Stripe `checkout.session.completed` or `customer.subscription.deleted` webhook event
-    and automatically provision/revoke the subscriber and/or API key in `betscout.db`."""
+    """Process a Stripe `checkout.session.completed` or subscription event and provision or revoke access.
+
+    With `STRIPE_WEBHOOK_SECRET` set the signature is mandatory; without it only the event Stripe itself
+    returns for the posted id is trusted. API keys are issued by `verify_and_provision_stripe_session`."""
     secret = (os.environ.get("STRIPE_WEBHOOK_SECRET") or "").strip()
-    if secret and sig_header:
-        # Verify Stripe-Signature `t=...,v1=...`
-        parts = dict(item.split("=", 1) for item in sig_header.split(",") if "=" in item)
-        ts = parts.get("t", "")
-        v1 = parts.get("v1", "")
-        signed_payload = f"{ts}.{raw_body.decode('utf-8', errors='replace')}".encode("utf-8")
-        expected = hmac.new(secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, v1):
-            return {"ok": False, "error": "Invalid Stripe webhook signature"}
+    if secret and not _valid_signature(secret, raw_body, sig_header):
+        return {"ok": False, "error": "Invalid Stripe webhook signature"}
 
     try:
         event = json.loads(raw_body.decode("utf-8"))
     except Exception as exc:
         return {"ok": False, "error": f"Invalid JSON: {exc}"}
 
+    if not secret:
+        ev_id = str((event or {}).get("id") or "")
+        if not re.fullmatch(r"evt_[A-Za-z0-9_]+", ev_id):
+            return {"ok": False, "error": "Unverifiable Stripe event"}
+        event = _stripe_api_call("GET", f"events/{ev_id}")
+        if event.get("id") != ev_id:
+            return {"ok": False, "error": "Unverifiable Stripe event"}
+
     ev_type = str(event.get("type") or "")
+    if not event.get("livemode") and not _stripe_test_allowed():
+        return {"ok": True, "action": "ignored_test_mode", "type": ev_type}
+
     obj = ((event.get("data") or {}).get("object")) or {}
     email = str(
         obj.get("customer_email")
@@ -553,29 +688,30 @@ def handle_stripe_webhook_event(
         or ""
     ).strip().lower()
 
-    if ev_type in ("checkout.session.completed", "customer.subscription.created", "customer.subscription.updated"):
+    if ev_type.startswith("customer.subscription."):
+        sub_id, cus_id = str(obj.get("id") or ""), str(obj.get("customer") or "")
+        email = email or _subscriber_email(db_path, sub_id, cus_id)
+        if not email:
+            return {"ok": True, "action": "ignored_unknown_subscription", "type": ev_type}
+        status = str(obj.get("status") or "").lower()
+        if ev_type == "customer.subscription.deleted" or status not in STRIPE_ACTIVE_STATUSES:
+            _end_access(db_path, email)
+            return {"ok": True, "action": "cancelled"}
+    elif ev_type == "checkout.session.completed":
         if not email:
             return {"ok": False, "error": "No customer email in Stripe event"}
-        plan = str((obj.get("metadata") or {}).get("plan_tier") or "pro").lower()
-        sub_res = upsert_subscriber(
-            db_path=db_path,
-            email=email,
-            plan_tier=plan,
-            status="active",
-            stripe_customer_id=str(obj.get("customer") or ""),
-            stripe_subscription_id=str(obj.get("subscription") or obj.get("id") or ""),
-        )
-        api_key_res = None
-        if plan in ("api_starter", "api_pro", "api_enterprise", "enterprise"):
-            clean_t = plan.replace("api_", "")
-            api_key_res = create_api_key(db_path, owner_email=email, plan_tier=clean_t, label="Stripe Auto-Provisioned")
-        return {"ok": True, "action": "provisioned", "subscriber": sub_res, "api_key": api_key_res}
+        if str(obj.get("payment_status") or "") not in ("paid", "no_payment_required"):
+            return {"ok": True, "action": "ignored_unpaid", "type": ev_type}
+        sub_id, cus_id = str(obj.get("subscription") or obj.get("id") or ""), str(obj.get("customer") or "")
+    else:
+        return {"ok": True, "action": "ignored", "type": ev_type}
 
-    if ev_type == "customer.subscription.deleted" and email:
-        upsert_subscriber(db_path=db_path, email=email, status="cancelled")
-        return {"ok": True, "action": "cancelled", "email": email}
-
-    return {"ok": True, "action": "ignored", "type": ev_type}
+    plan = str((obj.get("metadata") or {}).get("plan_tier") or "pro").lower()
+    sub_res = upsert_subscriber(
+        db_path=db_path, email=email, plan_tier=plan, status="active",
+        stripe_customer_id=cus_id, stripe_subscription_id=sub_id,
+    )
+    return {"ok": True, "action": "provisioned", "subscriber": sub_res}
 
 
 STRIPE_PLANS_SPEC: dict[str, dict[str, Any]] = {
@@ -719,6 +855,12 @@ def ensure_stripe_catalog_and_webhook(webhook_url: str = "https://betscout.app/a
     }
 
 
+CHECKOUT_HOSTS = (
+    "betscout.app", "www.betscout.app", "betscout.vip", "www.betscout.vip", "betscout-ai.com",
+    "www.betscout-ai.com", "betscout-ai.web.app", "betscout-ai.firebaseapp.com", "localhost", "127.0.0.1",
+)
+
+
 def create_stripe_checkout_session(
     tier: str = "tier2",
     cycle: str = "monthly",
@@ -740,6 +882,10 @@ def create_stripe_checkout_session(
     cents = spec["annual_cents"] if norm_c == "annual" else spec["monthly_cents"]
     interval = "year" if norm_c == "annual" else "month"
     clean_origin = (origin or "https://betscout.app").rstrip("/")
+    # The success URL carries the session id, so only our own hosts may receive it
+    host = (urlparse(clean_origin).hostname or "").lower()
+    if not (host in CHECKOUT_HOSTS or host.endswith(".run.app") and host.startswith("betscout-app-")):
+        clean_origin = "https://betscout.app"
 
     fields: list[tuple[str, str]] = [
         ("mode", "subscription"),
@@ -785,14 +931,21 @@ def verify_and_provision_stripe_session(db_path: Path, session_id: str) -> dict[
     if not sid.startswith("cs_"):
         return {"ok": False, "error": "Invalid Stripe Checkout session_id."}
 
-    sess = _stripe_api_call("GET", f"checkout/sessions/{sid}")
+    sess = _stripe_api_call("GET", f"checkout/sessions/{sid}?expand%5B%5D=subscription")
     if sess.get("error"):
         return {"ok": False, "error": (sess["error"] or {}).get("message") or "Stripe session lookup failed."}
 
     status = str(sess.get("status") or "").lower()
     pay_status = str(sess.get("payment_status") or "").lower()
-    if status != "complete" and pay_status != "paid":
+    if status != "complete" or pay_status not in ("paid", "no_payment_required"):
         return {"ok": False, "error": f"Checkout session is not completed yet (status={status}, payment_status={pay_status})."}
+    if not sess.get("livemode") and not _stripe_test_allowed():
+        return {"ok": False, "error": "Test-mode payments do not grant access."}
+    subscription = sess.get("subscription")
+    if isinstance(subscription, dict):
+        if str(subscription.get("status") or "").lower() not in STRIPE_ACTIVE_STATUSES:
+            return {"ok": False, "error": "This subscription is no longer active."}
+        subscription = subscription.get("id")
 
     email = str(
         ((sess.get("customer_details") or {}).get("email"))
@@ -807,7 +960,7 @@ def verify_and_provision_stripe_session(db_path: Path, session_id: str) -> dict[
         plan_tier=plan_tier,
         status="active",
         stripe_customer_id=str(sess.get("customer") or ""),
-        stripe_subscription_id=str(sess.get("subscription") or sid),
+        stripe_subscription_id=str(subscription or sid),
     )
 
     issued_key: dict[str, Any] | None = None
