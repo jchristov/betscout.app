@@ -421,6 +421,16 @@ def list_subscriber_webhooks(db_path: Path, active_only: bool = True) -> list[di
     return rows
 
 
+def _lock_details(pick: dict[str, Any]) -> None:
+    """Strip everything on a locked pick that names the backed team or player."""
+    for sec in pick.get("secondary_opportunities") or []:
+        sec["pick_name"] = "🔒 Unlock Pro Pick"
+        sec["rationale"] = "🔒 Pro analysis"
+    for key in ("rationale", "news_signal", "starting_xi_gate", "injury_gate", "injury_signal"):
+        if pick.get(key):
+            pick[key] = "🔒 Pro analysis" if key == "rationale" else {}
+
+
 def redact_recommendations_for_free_tier(
     rec: dict[str, Any],
     free_preview_count: int = 2,
@@ -455,6 +465,7 @@ def redact_recommendations_for_free_tier(
             p["home_logo"] = None
             p["away_logo"] = None
             p["exact_score_prediction"] = {}
+            _lock_details(p)
             p["locked_pro"] = True
 
     for tp in out.get("tennis_picks") or []:
@@ -468,6 +479,7 @@ def redact_recommendations_for_free_tier(
             tp["home_flag"] = None
             tp["away_flag"] = None
             tp["set_score_prediction"] = {}
+            _lock_details(tp)
             tp["locked_pro"] = True
 
     for op in out.get("other_sport_picks") or []:
@@ -478,6 +490,7 @@ def redact_recommendations_for_free_tier(
             op["pick"] = "🔒 Unlock Pro Pick"
             op["home_logo"] = None
             op["away_logo"] = None
+            _lock_details(op)
             op["locked_pro"] = True
 
     for d in out.get("recommended_doubles") or []:

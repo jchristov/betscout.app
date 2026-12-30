@@ -1554,7 +1554,9 @@ def test_monetization_api_keys_subscribers_and_redaction(tmp_path: Path):
     raw_rec = {
         "qualifying_picks": [
             {"action": "PAPER_BET", "kickoff": "2026-10-26T12:00Z", "home": "Team A", "away": "Team B", "best_odds": 1.45},
-            {"action": "PAPER_BET", "kickoff": "2026-10-26T18:00Z", "home": "Secret Team C", "away": "Secret Team D", "best_odds": 1.65},
+            {"action": "PAPER_BET", "kickoff": "2026-10-26T18:00Z", "home": "Secret Team C", "away": "Secret Team D", "best_odds": 1.65,
+             "news_signal": {"injury_gate": {"backed_out": ["Secret Striker"]}},
+             "secondary_opportunities": [{"pick_name": "Secret Team C or Draw (1X)", "rationale": "Protects Secret Team C"}]},
         ],
         "tennis_picks": [
             {"kickoff": "2026-10-26T20:00Z", "player_1": "Secret Player E", "player_2": "Secret Player F", "pick": "Secret Player E", "win_prob": 0.82},
@@ -1573,6 +1575,7 @@ def test_monetization_api_keys_subscribers_and_redaction(tmp_path: Path):
     assert redacted["qualifying_picks"][0]["home"] == "Team A"
     # 2nd pick & tennis pick are server-side redacted
     assert "🔒 Pro" in redacted["qualifying_picks"][1]["home"]
+    assert "Secret" not in str(redacted["qualifying_picks"][1])
     assert "🔒 Pro" in redacted["tennis_picks"][0]["player_1"]
     # Settled ledger row remains 100% visible, while pending non-preview row is redacted
     assert redacted["paper_ledger"]["bets"][0]["home"] == "Bayern Munich"
