@@ -19,7 +19,7 @@ import numpy as np
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
-from . import ledger
+from . import ledger, quotes
 from .elo import Elo
 from .enrich import _extract_soccer_details, _extract_two_way_details, infer_surface
 from .espn import BASE, LEAGUE_LABELS, OTHER_LEAGUES, SOCCER_LEAGUES, TENNIS_LEAGUES, League
@@ -744,7 +744,7 @@ def scan_upcoming_tennis(
                             "ev_pct": ev_pct,
                             "set_score_prediction": set_pred,
                             "totals_market": t_tot_mkt,
-                            "secondary_opportunities": ledger.verified_opportunities(t_sec_opps),
+                            "secondary_opportunities": ledger.verified_opportunities(quotes.price_opportunities(t_sec_opps, h, a, "tennis", ko)),
                             "fav_reliability": t_fav_rel,
                             "factors": {
                                 "game_elo_diff": round(sgn * d_elo_games * 400.0, 1),
@@ -2433,6 +2433,8 @@ def scan_upcoming_other_sports(
                         if oh_dq and oa_dq and len(oh_dq) >= 3 and len(oa_dq) >= 3
                         else None
                     )
+                    if fade_opp:
+                        fade_opp = next(iter(quotes.price_opportunities([fade_opp], home, away, lg_obj.sport, ko)), None)
                     if fade_opp and fade_opp.get("price_source") == "bookmaker":
                         dog_side_c = str(fade_opp.get("dog_side") or ("A" if side == "H" else "H"))
                         inj_dog = _evaluate_us_sport_injuries_and_news(summary, home, away, dog_side_c)
@@ -2460,6 +2462,8 @@ def scan_upcoming_other_sports(
                                 "best_odds": round(float(fade_opp["odds"]), 3),
                                 "ev_pct": round(float(fade_opp["ev_pct"]), 2),
                                 "rationale": str(fade_opp["rationale"]),
+                                "price_source": fade_opp["price_source"],
+                                "odds_provider": fade_opp.get("odds_provider"),
                                 "secondary_opportunities": [],
                                 "injury_signal": inj_dog,
                             })
@@ -2507,7 +2511,9 @@ def scan_upcoming_other_sports(
                     "best_odds": round(odds_pick, 3),
                     "ev_pct": round(ev_pct, 2),
                     "line_total": prices["line_total"],
-                    "secondary_opportunities": ledger.verified_opportunities(sec_opps_us),
+                    "secondary_opportunities": ledger.verified_opportunities(
+                        quotes.price_opportunities(sec_opps_us, home, away, lg_obj.sport, ko)
+                    ),
                     "fav_reliability": us_fav_rel,
                     "injury_gate": inj_gate,
                 })
@@ -3461,7 +3467,9 @@ def scan_upcoming_and_log_paper_bets(
                             # Filtered only after the suppression above, so a risky 1X2 stays hidden even when
                             # its shield has no bookmaker quote and is dropped too
                             best_candidate["secondary_opportunities"] = ledger.verified_opportunities(
-                                best_candidate.get("secondary_opportunities")
+                                quotes.price_opportunities(
+                                    best_candidate.get("secondary_opportunities"), home, away, "soccer", kickoff
+                                )
                             )
                             if not suppress_3way_ml:
                                 _upsert_paper_bet(db_path, best_candidate, now_iso)
@@ -3482,6 +3490,7 @@ def scan_upcoming_and_log_paper_bets(
                                             "primary_odds": float(sec_opp.get("min_fair_odds") or sec_o),
                                             "close_odds": sec_o,
                                             "price_source": sec_opp.get("price_source") or "estimated",
+                                            "odds_provider": sec_opp.get("odds_provider"),
                                         },
                                         now_iso,
                                     )
@@ -3533,6 +3542,8 @@ def scan_upcoming_and_log_paper_bets(
                         fav_goal_diff=fav_gd5_soc,
                         league=lg.key,
                     )
+                    if fade_soc:
+                        fade_soc = next(iter(quotes.price_opportunities([fade_soc], home, away, "soccer", kickoff)), None)
                     if fade_soc and fade_soc.get("price_source") == "bookmaker":
                         best_candidate["tier"] = "fade_trap"
                         best_candidate["action"] = "PAPER_BET"
@@ -3553,6 +3564,7 @@ def scan_upcoming_and_log_paper_bets(
                                 "primary_odds": float(fade_soc["min_fair_odds"]),
                                 "close_odds": float(fade_soc["odds"]),
                                 "price_source": fade_soc.get("price_source") or "estimated",
+                                "odds_provider": fade_soc.get("odds_provider"),
                             },
                             now_iso,
                         )
@@ -3645,6 +3657,7 @@ def scan_upcoming_and_log_paper_bets(
                             "factors_tanh_z": tp.get("factors") or {},
                             "news_signal": {"backend": "tennis_secondary_market"},
                             "price_source": sec_opp.get("price_source") or "estimated",
+                            "odds_provider": sec_opp.get("odds_provider"),
                         },
                         now_iso,
                     )
@@ -3674,6 +3687,8 @@ def scan_upcoming_and_log_paper_bets(
                     "synthetic_dc_odds": None,
                     "factors_tanh_z": {"p_model": op["p_model"], "p_mkt": op["p_mkt"], "ev_pct": op["ev_pct"]},
                     "news_signal": {"backend": "elo_margin_blend"},
+                    "price_source": op.get("price_source"),
+                    "odds_provider": op.get("odds_provider"),
                 },
                 now_iso,
             )
@@ -3717,6 +3732,7 @@ def scan_upcoming_and_log_paper_bets(
                             "factors_tanh_z": {"p_model": sec_opp.get("win_prob"), "ev_pct": sec_opp.get("ev_pct")},
                             "news_signal": {"backend": "totals_secondary_market"},
                             "price_source": sec_opp.get("price_source") or "estimated",
+                            "odds_provider": sec_opp.get("odds_provider"),
                         },
                         now_iso,
                     )
@@ -3833,6 +3849,7 @@ def _upsert_paper_bet(db_path: Path, pick: dict[str, Any], now_iso: str) -> None
         ("home_logo", "TEXT"),
         ("away_logo", "TEXT"),
         ("model_prob", "REAL"),
+        ("odds_provider", "TEXT"),
     ):
         if col_name not in cols:
             conn.execute(f"ALTER TABLE paper_bets ADD COLUMN {col_name} {col_type}")
@@ -3951,8 +3968,8 @@ def _upsert_paper_bet(db_path: Path, pick: dict[str, Any], now_iso: str) -> None
                 league, event_id, kickoff, time_valid, home, away, comp_logo, home_logo, away_logo,
                 side, tier, composite_score, p_mkt, open_odds, logged_best_odds, logged_primary_odds,
                 latest_close_odds, clv_pct, synthetic_dc_odds, exact_score_pred, factor_breakdown_json,
-                news_signal_json, logged_at, updated_at, status, price_source, model_version, model_prob
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?,?,?)
+                news_signal_json, logged_at, updated_at, status, price_source, model_version, model_prob, odds_provider
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING',?,?,?,?)
             """,
             (
                 pick["league"],
@@ -3984,6 +4001,7 @@ def _upsert_paper_bet(db_path: Path, pick: dict[str, Any], now_iso: str) -> None
                 # `score` is a probability for secondary/fade and probability-scored sports; soccer primaries carry `p_model`
                 pick["score"] if "::" in str(pick["event_id"]) or str(pick["league"]).lower() in ledger.PROB_SCORE_LEAGUES
                 else pick.get("p_model"),
+                pick.get("odds_provider"),
             ),
         )
     conn.commit()

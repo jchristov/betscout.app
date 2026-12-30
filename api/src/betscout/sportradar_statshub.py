@@ -21,7 +21,7 @@ from betscout_sdk import (
     normalize_team_name as _sdk_norm_name,
     parse_prematch_markets as _sdk_parse_prematch_markets,
 )
-from . import ledger
+from . import ledger, quotes
 
 STATSHUB_TIPICO_URL = "https://statshub.sportradar.com/tipico/en/"
 STATSHUB_SPORTRADAR_URL = "https://statshub.sportradar.com/sportradar/en/"
@@ -595,6 +595,28 @@ def lookup_tipico_correct_score_and_1x2(home: str, away: str, date_ymd: str | No
         if k != "bookmaker" and not merged.get(k) and v:
             merged[k] = v
     return merged
+
+
+def fetch_match_quotes(home: str, away: str, sport: str, date_ymd: str) -> dict[tuple, tuple[float, str]]:
+    """Secondary-market quotes for one match: retail bookmaker prices, consensus feed where missing."""
+    dates = [date_ymd]
+    try:
+        dates.append((datetime.strptime(date_ymd, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d"))
+    except ValueError:
+        pass
+    for day in dates:
+        for entry in get_daily_tipico_match_index(sport=sport, date_ymd=day):
+            flipped = _names_match(home, entry["away"]) and _names_match(away, entry["home"])
+            if not flipped and not (_names_match(home, entry["home"]) and _names_match(away, entry["away"])):
+                continue
+            mid = entry["match_obj"].get("_id")
+            out: dict[tuple, tuple[float, str]] = {}
+            for alias, provider in (("sportradar", quotes.CONSENSUS), ("tipico", quotes.BOOKMAKER)):
+                data = fetch_statshub_gismo("match_markets", f"{mid}/prematch", client_alias=alias, ttl_sec=600.0) or {}
+                for key, price in quotes.parse_quotes(data.get("markets") or [], sport, flipped).items():
+                    out[key] = (price, provider)
+            return out
+    return {}
 
 
 def fetch_team_goal_intervals(season_id: int | str, team_uid: int | str, limit: int = 10) -> dict[str, Any]:
@@ -1184,7 +1206,9 @@ def scan_sportradar_european_sports(
                 "composite_score": round(p_model, 4),
                 "bookmaker_source": "Primary" if cand["is_tipico"] else "Consensus",
                 "form_diff_fav": round(form_diff_fav, 3),
-                "secondary_opportunities": ledger.verified_opportunities(euro_sec_opps),
+                "secondary_opportunities": ledger.verified_opportunities(
+                    quotes.price_opportunities(euro_sec_opps, cand["home"], cand["away"], sp_slug, cand["kickoff"])
+                ),
             })
     return picks_out
 

@@ -33,7 +33,7 @@ from .dashboard import (
     build_best_bets_summary,
     generate_dashboard_html,
 )
-from . import gcs_sync, intelligence, ledger
+from . import gcs_sync, intelligence, ledger, quotes
 from .espn import LEAGUE_LABELS, resolve_competition_label
 from .paper_bet import (
     get_paper_ledger_summary,
@@ -2505,7 +2505,12 @@ def _analyze_live_matchup(db_path: Path, rec_path: Path, query: str) -> dict[str
         },
         "sport_metrics": sport_metrics,
         "set_score_distribution": set_score_distribution,
-        "secondary_opportunities": ledger.verified_opportunities(secondary_opportunities),
+        "secondary_opportunities": ledger.verified_opportunities(
+            quotes.price_opportunities(
+                secondary_opportunities, h_name, a_name, detected_sport,
+                str(base_detail.get("kickoff") or datetime.now(timezone.utc).isoformat()),
+            )
+        ),
         "player_props": (sh_intel.get("player_props") if isinstance(sh_intel, dict) else None)
         or (base_detail.get("player_props") if isinstance(base_detail, dict) else None)
         or {"top_scorers": [], "top_card_recipients": []},
@@ -3943,6 +3948,7 @@ self.addEventListener('fetch', (event) => {{
                                                         "primary_odds": float(sec_s.get("min_fair_odds") or sec_o_s),
                                                         "close_odds": sec_o_s,
                                                         "price_source": sec_s.get("price_source") or "estimated",
+                                                        "odds_provider": sec_s.get("odds_provider"),
                                                     },
                                                     now_sync_iso,
                                                 )
@@ -4004,6 +4010,8 @@ self.addEventListener('fetch', (event) => {{
                                                         "exact_score_pred": None,
                                                         "factors_tanh_z": tp_s.get("factors") or {},
                                                         "news_signal": {"backend": "tennis_secondary_market"},
+                                                        "price_source": sec_t.get("price_source") or "estimated",
+                                                        "odds_provider": sec_t.get("odds_provider"),
                                                     },
                                                     now_sync_iso,
                                                 )

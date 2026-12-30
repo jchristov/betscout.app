@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import ledger, load_dotenv
+from . import ledger, load_dotenv, quotes
 from .dashboard import DEFAULT_LOCAL_TZ, _format_local_time, _league_to_sport_cat, build_best_bets_summary
 from .espn import LEAGUE_LABELS
 from .paper_bet import (
@@ -56,6 +56,8 @@ def _is_estimated(r: dict[str, Any]) -> bool:
 def _price_text(r: dict[str, Any], odds: float, fair: float) -> str:
     if _is_estimated(r):
         return f"— bet only at **{fair * 1.03:.2f}**+ (bookmaker price not verified)"
+    if r.get("odds_provider") == quotes.CONSENSUS:
+        return f"@ **{odds:.2f}** (market consensus price)"
     return f"@ **{odds:.2f}**"
 
 

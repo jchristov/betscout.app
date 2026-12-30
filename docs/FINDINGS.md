@@ -621,6 +621,11 @@ An end-to-end audit across **`66,476` finished matches**, **`293` settled live p
     - Already-issued unverified picks stay in the ledger and are graded; they are not re-announced, and the rescan re-check leaves them in place. (The first deploy missed this and withdrew one announced fade, AS Monaco DC X2, on Jan 2; it was restored.)
     - Effect: the soccer scan's daily odds feed carries only 1X2 prices, so soccer double chance/DNB picks and most shield combos stop. A live scan on Dec 30 produced no secondary picks. Totals with an ESPN quote can still appear.
 
+22. **Real secondary-market quotes (`quotes.py`)**
+    - Each opportunity is re-priced after evaluation from the per-match feed (retail bookmaker first, market-consensus fallback, labelled in notifications) and published only if the quote is at or above the pick's own fair odds (1 / win probability). Probabilities are not recomputed: the double-chance probability is floored at the price's implied probability + 2.5pp, so feeding quotes into the evaluator would make every DC look profitable.
+    - Quoted (main line only): double chance, draw-no-bet, match totals, first-half total, Asian handicap, hockey ±1.5 puck line, basketball/NFL spread and total, baseball run line, tennis total games. Not in the feed: BTTS, corners, cards, team totals, TD/FG props, set handicaps, second-half and combination markets.
+    - Live scan Dec 30: all matches found, all quotable opportunities had a retail quote, 6 of 7 cleared fair odds. Of December's 88 secondary picks, 46 were in quotable markets; expect roughly 4 singles a day against 5.8 before and 2.8 without quotes (small sample). Past secondary results were at model prices, so their quoted-price performance is unmeasured; `odds_provider` is stored to audit it.
+
 
 
 
